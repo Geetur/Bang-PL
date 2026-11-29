@@ -2204,6 +2204,10 @@ class Evaluator:
             return False
         if not (left.reads | left.writes) <= (right.reads | right.writes):
             return False
+        for origin, (reads, writes) in left.origins.items():
+            included = right.origins.get(origin)
+            if included is None or not reads <= included[0] or not writes <= included[1]:
+                return False
         for key in left.reads | left.writes:
             if left.before.version(key) != right.before.version(key):
                 return False
@@ -2267,6 +2271,16 @@ class Evaluator:
                     "edits captured different starting facts")
         if sequential:
             return tuple(issues[:64])
+        shared_origins = {origin for origin in left.origins.keys() & right.origins.keys()
+                          if left.origins[origin] == right.origins[origin]}
+
+        def contributors(plan, position):
+            result = {}
+            for origin, footprints in plan.origins.items():
+                for key in footprints[position]:
+                    result.setdefault(key, set()).add(origin)
+            return result
+
         identical = {key for key in left.writes & right.writes
                      if edit_same(left.after.value(key), right.after.value(key))
                      and left.after.version(key) == right.after.version(key)}
@@ -2280,13 +2294,42 @@ class Evaluator:
                         return tuple(issues)
         for first, second in ((left, right), (right, left)):
             second_reads = self._edit_index(second.reads)
-            for write in first.writes - identical:
+            writers = contributors(first, 1)
+            readers = contributors(second, 0)
+            for write in first.writes:
                 for read in self._edit_matching(write, second_reads):
+                    # Reusing a previously checked subplan is idempotent. A new
+                    # operation must not consume a fact another operation writes,
+                    # even when their final replacement values happen to agree.
+                    participants = writers[write] | readers[read]
+                    if len(participants) == 1 or participants <= shared_origins:
+                        continue
                     add("read_write", write, first.after.value(write), second.before.value(read),
                         "one edit changes a fact used by the other")
                     if len(issues) >= 64:
                         return tuple(issues)
         return tuple(issues[:64])
+
+    def _edit_external_reads(self, location, produced, graph):
+        """Retain the part of an observation not supplied by a predecessor."""
+        if not self._edit_matching(location, produced):
+            return frozenset((location,))
+        anchor, key = location
+        if key != EDIT_WHOLE or EDIT_WHOLE in produced.get(anchor, {}):
+            return frozenset()
+        # A point write does not supply the rest of a whole-object observation.
+        # Keep its structure plus every untouched slot/field/binding as guards.
+        state = graph.states[anchor]
+        keys = (
+            (("item", slot) for slot in graph.stamps[anchor][3])
+            if anchor.kind == "array" else
+            (("binding" if anchor.kind == "scope" else
+              "field" if anchor.kind == "record" else "key", name) for name, _ in state)
+        )
+        remaining = {(anchor, EDIT_SHAPE)}
+        remaining.update((anchor, item) for item in keys
+                         if not self._edit_matching((anchor, item), produced))
+        return frozenset(remaining)
 
     def _edit_base_union(self, left, right, *, sequential=False):
         states, stamps = dict(left.before.states), dict(left.before.stamps)
@@ -2356,10 +2399,31 @@ class Evaluator:
         if len(values) > self.MAX_EDIT_WRITES:
             raise ValueError("combined edit exceeds its change limit")
         left_writes = self._edit_index(left.writes)
+        external = {}
         for key in right.reads:
-            produced = sequential and bool(self._edit_matching(key, left_writes))
-            if not produced:
-                reads.add(key)
+            external[key] = (
+                self._edit_external_reads(key, left_writes, left.after)
+                if sequential else frozenset((key,))
+            )
+            reads.update(external[key])
+        if len(reads) > self.MAX_EDIT_ITEMS:
+            raise ValueError("combined edit exceeds the read-dependency limit")
+
+        origins = {origin: (set(observed), set(written))
+                   for origin, (observed, written) in left.origins.items()}
+        for origin, (observed, written) in right.origins.items():
+            target_reads, target_writes = origins.setdefault(origin, (set(), set()))
+            for key in observed:
+                target_reads.update(external[key])
+            target_writes.update(written)
+        origins = {
+            origin: (frozenset(observed), frozenset(
+                key if key in values else (key[0], EDIT_WHOLE)
+                for key in written if key in values or (key[0], EDIT_WHOLE) in values
+            )) for origin, (observed, written) in origins.items()
+        }
+        if sum(1 + len(r) + len(w) for r, w in origins.values()) > self.MAX_EDIT_ITEMS:
+            raise ValueError("combined edit exceeds the provenance limit")
         # Close recorded derivation dependencies before allowing later subtraction.
         dependency_index = self._edit_index(dependencies)
         dependency_items = sum(map(len, dependencies.values()))
@@ -2383,7 +2447,7 @@ class Evaluator:
         return RuntimeEdit(self, before, after, frozenset(reads), frozenset(values),
                            {key: frozenset(value) for key, value in dependencies.items()}, roots,
                            left.allowed | right.allowed, left.bindings | right.bindings,
-                           left.locations | right.locations)
+                           left.locations | right.locations, origins=origins)
 
     def _subtract_edits(self, left, right, metadata):
         if left.error is not None:
@@ -2401,7 +2465,9 @@ class Evaluator:
         after = self._edit_project(left.before, values, {key: left.after for key in remaining})
         return RuntimeEdit(self, left.before, after, left.reads, remaining,
                            {key: left.dependencies.get(key, frozenset()) for key in remaining},
-                           left.roots, left.allowed, left.bindings, left.locations)
+                           left.roots, left.allowed, left.bindings, left.locations,
+                           origins={origin: (reads, writes & remaining)
+                                    for origin, (reads, writes) in left.origins.items()})
 
     def _inverse_edit(self, value, metadata):
         change = self._require_edit(value, metadata)
@@ -2489,7 +2555,7 @@ class Evaluator:
         after = self._edit_project(before, values, {key: change.after for key in values})
         transition = RuntimeEdit(self, before, after, change.reads, change.writes,
                                  change.dependencies, change.roots, change.allowed,
-                                 change.bindings, change.locations)
+                                 change.bindings, change.locations, origins=change.origins)
         result = RuntimeEditResult(True, RuntimeEditReceipt(transition))
         prepared = []
         for anchor in sorted(changed, key=lambda item: item.uid):

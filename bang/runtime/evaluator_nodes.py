@@ -449,8 +449,17 @@ class RuntimeEdit:
     bindings: frozenset
     locations: dict
     error: RuntimeEditError | None = None
+    origins: dict | None = field(default=None, repr=False)
 
     __hash__ = None
+
+    def __post_init__(self):
+        if self.origins is None:
+            # Equal results do not identify independently staged operations.
+            # Keep only immutable footprints, never a predecessor plan/history.
+            object.__setattr__(self, "origins", {} if self.error is not None else {
+                object(): (self.reads, self.writes)
+            })
 
     def __deepcopy__(self, memo):
         return self
@@ -466,6 +475,8 @@ class RuntimeEdit:
             return False
         if self.error is not None or other.error is not None:
             return self.error is other.error
+        if self.origins != other.origins:
+            return False
         if ((self.writes, self.reads, frozenset(self.roots))
                 != (other.writes, other.reads, frozenset(other.roots))):
             return False

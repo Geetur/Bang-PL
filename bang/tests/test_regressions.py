@@ -2112,11 +2112,14 @@ class EditTests(unittest.TestCase):
         _, v = self.evaluate(
             'data P [x,y]; p=P{0,0}; x=edit p; p.x=1; end; '
             'same=edit p; p.x=1; end; y=edit p; p.y=2; end; '
-            'both=x+y; equal=x==same; identity=(x+same)==x; '
+            'both=x+y; equal=x==same; identity=(x+x)==x; '
+            'deduplicated=len{x+same}; commutes=(x+same)==(same+x); '
             'rest=both-x; count=len{rest}; r=apply{rest}'
         )
-        self.assertTrue(v['equal'])
+        self.assertFalse(v['equal'])
         self.assertTrue(v['identity'])
+        self.assertEqual(v['deduplicated'], 1)
+        self.assertTrue(v['commutes'])
         self.assertEqual(v['count'], 1)
         self.assertEqual(v['p'].fields, {'x': 0, 'y': 2})
         self.assertTrue(v['r'])
@@ -2322,12 +2325,18 @@ class EditTests(unittest.TestCase):
                 self.assertEqual(v['target'], [0])
 
     def test_edit_equality_and_subset_ignore_root_presentation_order(self):
-        _, v = self.evaluate(
+        from dataclasses import replace
+
+        evaluator, v = self.evaluate(
             'a=0; b=0; x=edit a,b; a=1; b=1; end; '
             'y=edit b,a; a=1; b=1; end; same=x==y; included=x<=y && y<=x'
         )
-        self.assertTrue(v['same'])
-        self.assertTrue(v['included'])
+        self.assertFalse(v['same'])
+        self.assertFalse(v['included'])
+        reordered = replace(v['x'], roots=tuple(reversed(v['x'].roots)))
+        self.assertEqual(v['x'], reordered)
+        self.assertTrue(evaluator._edit_subset(v['x'], reordered))
+        self.assertTrue(evaluator._edit_subset(reordered, v['x']))
 
     def test_capabilities_are_readonly_and_runtime_owned(self):
         for destination in ('e.count', 'r.ok', 'r.receipt.edit'):
@@ -2788,6 +2797,436 @@ class EditTests(unittest.TestCase):
                 self.assertEqual(v['mapping'], {'message': 'preserved', 'nested': [1, 2, 3]})
                 self.assertEqual(v['view'][1], v['mapping'])
                 self.assertEqual(v['escaped'], 40)
+
+
+    def test_shared_debits_and_credits_are_conflicts_not_deduplicated_operations(self):
+        for first, second in ((0, 2), (2, 0)):
+            for debit in (False, True):
+                with self.subTest(first=first, debit=debit):
+                    a, b = ((1, first), (1, second)) if debit else ((first, 1), (second, 1))
+                    _, v = self.evaluate(
+                        'balances=[100,100,100]; '
+                        f'a=edit balances; balances[{a[0]}]-=10; balances[{a[1]}]+=10; end; '
+                        f'b=edit balances; balances[{b[0]}]-=10; balances[{b[1]}]+=10; end; '
+                        'issues=conflicts{a,b}; failed=edit balances; merged=a+b; end; '
+                        'r=apply{failed}; continued=1'
+                    )
+                    self.assertIn('read_write', {row.fields['kind'] for row in v['issues']})
+                    self.assertFalse(v['failed'])
+                    self.assertFalse(v['r'])
+                    self.assertEqual(v['balances'], [100, 100, 100])
+                    self.assertEqual(v['continued'], 1)
+
+    def test_independent_identical_increments_have_distinct_origins(self):
+        for statement in ('a[0]+=10', 'a[0]=a[0]+10', 'a[0]+=0'):
+            with self.subTest(statement=statement):
+                _, v = self.evaluate(
+                    f'a=[100]; x=edit a; {statement}; end; y=edit a; {statement}; end; '
+                    'different=x!=y; issues=conflicts{x,y}; self_issues=conflicts{x,x}; '
+                    'identity=(x+x)==x; r=apply{x+x}'
+                )
+                self.assertTrue(v['different'])
+                self.assertTrue(v['issues'])
+                self.assertEqual(v['self_issues'], [])
+                self.assertTrue(v['identity'])
+                self.assertTrue(v['r'])
+                self.assertEqual(v['a'], [100 if statement == 'a[0]+=0' else 110])
+
+    def test_identical_blind_writes_do_not_hide_control_flow_dependencies(self):
+        _, v = self.evaluate(
+            'data P [x,y]; p=P{0,0}; a=edit p; p.x=1; end; '
+            'b=edit p; if p.x==0; p.y=7; end; p.x=1; end; issues=conflicts{a,b}'
+        )
+        self.assertTrue(v['issues'])
+        self.assertEqual(v['p'].fields, {'x': 0, 'y': 0})
+
+    def test_ordered_shared_credit_preserves_total_and_checked_undo(self):
+        _, v = self.evaluate(
+            'a=[100,100,100]; x=edit a; a[0]-=10; a[1]+=10; end; '
+            'y=edit x; a[2]-=10; a[1]+=10; end; '
+            'r=apply{compose{x,y}}; actual=array{a}; u=undo{r.receipt}'
+        )
+        self.assertEqual(v['actual'], [90, 120, 90])
+        self.assertEqual(sum(v['actual']), 300)
+        self.assertTrue(v['u'])
+        self.assertEqual(v['a'], [100, 100, 100])
+
+    def test_shared_ordered_subplans_can_be_reused_in_parallel(self):
+        _, v = self.evaluate(
+            'data P [x,y,z]; p=P{0,0,0}; x=edit p; p.x+=1; end; '
+            'y=edit x; p.y=p.x+2; end; ordered=compose{x,y}; '
+            'z=edit p; p.z+=3; end; combined=(ordered+z)+ordered; '
+            'same=combined==(ordered+z); included=ordered<=combined; '
+            'issues=conflicts{combined,ordered}; r=apply{combined}'
+        )
+        self.assertTrue(v['same'])
+        self.assertTrue(v['included'])
+        self.assertEqual(v['issues'], [])
+        self.assertTrue(v['r'])
+        self.assertEqual(v['p'].fields, {'x': 1, 'y': 3, 'z': 3})
+
+    def test_independent_inverse_attempts_do_not_hide_overlapping_reads(self):
+        _, v = self.evaluate(
+            'a=[1]; e=edit a; a[0]+=1; end; r=apply{e}; '
+            'x=inverse{r.receipt}; y=inverse{r.receipt}; '
+            'issues=conflicts{x,y}; identity=(x+x)==x; u=apply{x+x}'
+        )
+        self.assertTrue(v['issues'])
+        self.assertTrue(v['identity'])
+        self.assertTrue(v['u'])
+        self.assertEqual(v['a'], [1])
+
+    def test_subtracted_readonly_origins_cannot_launder_independent_increments(self):
+        _, v = self.evaluate(
+            'a=[100]; x=edit a; a[0]+=10; end; y=edit a; a[0]+=10; end; '
+            'gx=x-x; gy=y-y; left=compose{gx,y}; right=compose{gy,x}; '
+            'issues=conflicts{left,right}; e=edit a; candidate=left+right; end; r=apply{e}'
+        )
+        self.assertTrue(v['issues'])
+        self.assertFalse(v['e'])
+        self.assertFalse(v['r'])
+        self.assertEqual(v['a'], [100])
+
+    def test_origin_metadata_is_private_and_does_not_retain_predecessor_plans(self):
+        import weakref
+
+        evaluator, v = self.evaluate(
+            'a=[0,0]; x=edit a; a[0]+=1; end; y=edit a; a[1]+=1; end; '
+            'combined=x+y; e=edit a; probe=combined.origins; end'
+        )
+        self.assert_failed(evaluator)
+        refs = [weakref.ref(v[name]) for name in ('x', 'y')]
+        del v['x'], v['y']
+        gc.collect()
+        self.assertTrue(all(ref() is None for ref in refs))
+        result = evaluator._apply_edit(v['combined'], evaluator.roots[-1].meta_data)
+        self.assertTrue(result)
+        self.assertEqual(v['a'], [1, 1])
+
+    def test_readonly_origin_accumulation_is_bounded(self):
+        evaluator, v = self.evaluate(
+            'a=[]; x=edit a; end; y=edit a; end; z=edit a; end'
+        )
+        metadata = evaluator.roots[-1].meta_data
+        with patch.object(Evaluator, 'MAX_EDIT_ITEMS', 5):
+            combined = evaluator._combine_edits(v['x'], v['y'], metadata)
+            with self.assertRaisesRegex(ValueError, 'provenance limit'):
+                evaluator._combine_edits(combined, v['z'], metadata)
+        self.assertEqual(v['a'], [])
+
+    def test_commit_interruptions_restore_all_container_kinds_and_revisions(self):
+        from bang.runtime.evaluator_nodes import EditAnchor
+
+        for exception in (RuntimeError, KeyboardInterrupt):
+            for phase, count in (('objects', 4), ('revisions', 16)):
+                for stop in range(1, count + 1):
+                    with self.subTest(exception=exception.__name__, phase=phase, stop=stop):
+                        evaluator, v = self.evaluate(
+                            'data P [x]; p=P{1}; a=[2]; d=dict{"x",3}; binding=4; '
+                            'e=edit p,a,d,binding; p.x=11; a[0]=12; d["x"]=13; '
+                            'binding=14; end'
+                        )
+                        change = v['e']
+                        stamps = {anchor: anchor.stamps() for anchor, _ in change.writes}
+                        commit, setter, calls = evaluator._commit_edit_object, EditAnchor.__setattr__, 0
+
+                        def interrupted_commit(anchor, state):
+                            nonlocal calls
+                            commit(anchor, state)
+                            calls += 1
+                            if calls == stop:
+                                raise exception('injected commit interruption')
+
+                        def interrupted_setter(anchor, name, value):
+                            nonlocal calls
+                            setter(anchor, name, value)
+                            if anchor in stamps and name in ('epoch', 'shape', 'versions', 'slots'):
+                                calls += 1
+                                if calls == stop:
+                                    raise exception('injected revision interruption')
+
+                        interruption = (
+                            patch.object(evaluator, '_commit_edit_object', interrupted_commit)
+                            if phase == 'objects' else
+                            patch.object(EditAnchor, '__setattr__', interrupted_setter)
+                        )
+                        with interruption, self.assertRaises(exception):
+                            evaluator._apply_edit(change, evaluator.roots[-1].meta_data)
+                        self.assertEqual((v['p'].fields, v['a'], v['d'], v['binding']),
+                                         ({'x': 1}, [2], {'x': 3}, 4))
+                        self.assertEqual({anchor: anchor.stamps() for anchor in stamps}, stamps)
+                        self.assertTrue(evaluator._apply_edit(change, evaluator.roots[-1].meta_data))
+
+    def test_generated_parallel_merges_match_both_serial_orders_4000_cases(self):
+        # The oracle executes ordinary Python operations. It knows nothing about
+        # edit footprints, origins, logical revisions, or the merge algorithm.
+        rng = random.Random(310419)
+
+        def operation():
+            return rng.randrange(6), rng.randrange(4), rng.randrange(4), rng.randrange(-3, 6)
+
+        def render(steps, name):
+            code = []
+            for kind, i, j, n in steps:
+                left, right = f'{name}[{i}]', f'{name}[{j}]'
+                code.append((
+                    f'{left}={n}', f'{left}+={n}', f'{left}*={n}',
+                    f'{left}={right}+({n})',
+                    f'if {right}>0; {left}+=1; else; {left}-=1; end',
+                    f'[{left},{right}]=[{right},{left}]',
+                )[kind])
+            return '; '.join(code)
+
+        def execute(initial, steps):
+            values = list(initial)
+            for kind, i, j, n in steps:
+                if kind == 0:
+                    values[i] = n
+                elif kind == 1:
+                    values[i] += n
+                elif kind == 2:
+                    values[i] *= n
+                elif kind == 3:
+                    values[i] = values[j] + n
+                elif kind == 4:
+                    values[i] += 1 if values[j] > 0 else -1
+                else:
+                    values[i], values[j] = values[j], values[i]
+            return values
+
+        accepted = rejected = 0
+        for trial in range(4000):
+            start = [rng.randrange(-5, 9) for _ in range(4)]
+            left = [operation() for _ in range(rng.randrange(1, 4))]
+            right = [operation() for _ in range(rng.randrange(1, 4))]
+            definitions = ''
+            first, second = render(left, 'a'), render(right, 'alias')
+            if trial % 3 == 0:
+                definitions = (f'fn change_left {{xs}}; {render(left, "xs")}; end; '
+                               f'fn change_right {{xs}}; {render(right, "xs")}; end; ')
+                first, second = 'change_left{a}', 'change_right{alias}'
+            with self.subTest(trial=trial, start=start, left=left, right=right):
+                _, v = self.evaluate(
+                    f'a={start}; alias=a; {definitions}'
+                    f'x=edit a; {first}; end; y=edit a; {second}; end; '
+                    'issues=conflicts{x,y}; backwards=conflicts{y,x}; '
+                    'initial=array{a}; identity=(x+x)==x; self_issues=conflicts{x,x}; '
+                    'actual=[]; view=[]; r=none; u=none; commutes=false; '
+                    'if !issues; merged=x+y; reverse=y+x; commutes=merged==reverse; '
+                    'view=preview{merged}; r=apply{merged}; actual=array{a}; '
+                    'u=undo{r.receipt}; end'
+                )
+                self.assertEqual(v['initial'], start)
+                self.assertIs(v['alias'], v['a'])
+                self.assertTrue(v['identity'])
+                self.assertEqual(v['self_issues'], [])
+                self.assertEqual(bool(v['issues']), bool(v['backwards']))
+                if v['issues']:
+                    rejected += 1
+                else:
+                    accepted += 1
+                    ab = execute(execute(start, left), right)
+                    ba = execute(execute(start, right), left)
+                    self.assertEqual(v['actual'], ab)
+                    self.assertEqual(v['actual'], ba)
+                    self.assertEqual(v['view'], ab)
+                    self.assertTrue(v['commutes'])
+                    self.assertTrue(v['r'])
+                    self.assertTrue(v['u'])
+                self.assertEqual(v['a'], start)
+        self.assertGreater(accepted, 100)
+        self.assertGreater(rejected, 100)
+
+    def test_generated_sequential_structural_chains_match_reference_1500_cases(self):
+        rng = random.Random(813420)
+        for trial in range(1500):
+            initial = [rng.randrange(-5, 9) for _ in range(rng.randrange(1, 6))]
+            expected, total, plans = list(initial), 0, []
+            for stage, name in enumerate(('x', 'y', 'z')):
+                kind, value = rng.randrange(6), rng.randrange(-5, 9)
+                if kind < 2 and expected:
+                    index = rng.randrange(len(expected))
+                    if kind == 0:
+                        body = f'box.values[{index}]={value}'
+                        expected[index] = value
+                    else:
+                        body = f'box.values[{index}]+={value}'
+                        expected[index] += value
+                elif kind == 2:
+                    body = f'box.values[len{{box.values}}:]=[{value}]'
+                    expected.append(value)
+                elif kind == 3 and expected:
+                    body = 'box.values[-1:]=[]'
+                    expected.pop()
+                elif kind == 4:
+                    expected = [rng.randrange(-5, 9) for _ in range(rng.randrange(5))]
+                    body = f'box.values[:]={expected}'
+                else:
+                    body = 'box.total=sum{box.values}'
+                    total = sum(expected)
+                predecessor = 'box' if stage == 0 else ('x', 'y')[stage - 1]
+                plans.append(f'{name}=edit {predecessor}; {body}; end')
+            with self.subTest(trial=trial, plans=plans):
+                _, v = self.evaluate(
+                    f'data Box [values,total]; box=Box{{{initial},0}}; alias=box.values; '
+                    + '; '.join(plans) + '; '
+                    'left=compose{compose{x,y},z}; right=compose{x,compose{y,z}}; '
+                    'same=left==right; identity=(left+left)==left; '
+                    'r=apply{left}; actual=array{box.values}; total=box.total; '
+                    'u=undo{r.receipt}; undone=array{box.values}; undone_total=box.total; '
+                    'redo=undo{u.receipt}; repeated=array{box.values}; final=undo{redo.receipt}'
+                )
+                self.assertTrue(v['same'])
+                self.assertTrue(v['identity'])
+                self.assertTrue(v['r'])
+                self.assertEqual(v['actual'], expected)
+                self.assertEqual(v['total'], total)
+                self.assertTrue(v['u'])
+                self.assertEqual(v['undone'], initial)
+                self.assertEqual(v['undone_total'], 0)
+                self.assertTrue(v['redo'])
+                self.assertTrue(v['final'])
+                self.assertEqual(v['repeated'], expected)
+                self.assertEqual(v['box'].fields, {'values': initial, 'total': 0})
+                self.assertIs(v['alias'], v['box'].fields['values'])
+
+    def test_generated_composition_retains_untouched_observations_1500_cases(self):
+        rng = random.Random(962301)
+        for trial in range(1500):
+            size = rng.randrange(2, 9)
+            initial = [rng.randrange(20) for _ in range(size)]
+            changed, observed = rng.sample(range(size), 2)
+            replacement, later = rng.randrange(30), initial[observed] + 100
+            kind = trial % 3
+            if kind == 0:
+                setup, declaration = str(initial), ''
+                first, sibling = f'box.values[{changed}]', f'box.values[{observed}]'
+                read = 'sum{box.values}' if trial % 2 else 'str{box.values}'
+            elif kind == 1:
+                setup = 'dict{' + ','.join(f'{i},{v}' for i, v in enumerate(initial)) + '}'
+                declaration = ''
+                first, sibling = f'box.values[{changed}]', f'box.values[{observed}]'
+                read = 'str{box.values}'
+            else:
+                declaration = 'data Fields [' + ','.join(f'f{i}' for i in range(size)) + ']; '
+                setup = 'Fields{' + ','.join(map(str, initial)) + '}'
+                first, sibling = f'box.values.f{changed}', f'box.values.f{observed}'
+                read = 'str{box.values}'
+            helper = 'fn summarize {value} return str{value}; ' if trial % 2 else ''
+            if helper:
+                read = 'summarize{box.values}'
+            with self.subTest(trial=trial, kind=kind, changed=changed, observed=observed):
+                _, v = self.evaluate(
+                    declaration + f'data Box [values,total]; box=Box{{{setup},0}}; ' + helper
+                    + f'x=edit box; {first}={replacement}; end; '
+                    f'y=edit x; box.total={read}; end; combined=compose{{x,y}}; '
+                    f'{sibling}={later}; r=apply{{combined}}'
+                )
+                self.assertFalse(v['r'])
+                self.assertIsNone(v['r'].receipt)
+                self.assertTrue(v['r'].issues)
+                self.assertEqual(v['box'].fields['total'], 0)
+                values = v['box'].fields['values']
+                expected = list(initial)
+                expected[observed] = later
+                actual = list(values.fields.values()) if kind == 2 else (
+                    list(values.values()) if kind == 1 else values
+                )
+                self.assertEqual(actual, expected)
+
+    def test_generated_stale_aba_and_unrelated_writes_1000_cases(self):
+        rng = random.Random(682310)
+        for trial in range(1000):
+            initial = [rng.randrange(20) for _ in range(4)]
+            source, destination, unrelated = rng.sample(range(4), 3)
+            aba = trial % 2 == 0
+            mutation = (f'a[{source}]+=1; a[{source}]-=1' if aba else
+                        f'a[{unrelated}]+=1')
+            with self.subTest(trial=trial, aba=aba):
+                _, v = self.evaluate(
+                    f'a={initial}; e=edit a; a[{destination}]=a[{source}]+5; end; '
+                    f'{mutation}; r=apply{{e}}'
+                )
+                self.assertEqual(bool(v['r']), not aba)
+                expected = list(initial)
+                if not aba:
+                    expected[unrelated] += 1
+                    expected[destination] = initial[source] + 5
+                self.assertEqual(v['a'], expected)
+
+    def test_generated_shared_subplans_and_subtraction_1000_cases(self):
+        rng = random.Random(781521)
+        for trial in range(1000):
+            initial = [rng.randrange(-10, 11) for _ in range(3)]
+            deltas = [rng.randrange(-5, 6) for _ in range(3)]
+            statements = '; '.join(
+                f'{name}=edit a; a[{i}]+={delta}; end'
+                for i, (name, delta) in enumerate(zip(('x', 'y', 'z'), deltas))
+            )
+            with self.subTest(trial=trial):
+                _, v = self.evaluate(
+                    f'a={initial}; {statements}; '
+                    'left=(x+y)+(x+z); right=x+(y+z); same=left==right; '
+                    'included=x<=left && y<=left && z<=left; identity=(left+left)==left; '
+                    'rest=left-x; restored=(rest+x)==left; '
+                    'r=apply{left}; actual=array{a}; u=undo{r.receipt}'
+                )
+                self.assertTrue(v['same'])
+                self.assertTrue(v['included'])
+                self.assertTrue(v['identity'])
+                self.assertTrue(v['restored'])
+                self.assertTrue(v['r'])
+                self.assertTrue(v['u'])
+                self.assertEqual(v['actual'], [a + b for a, b in zip(initial, deltas)])
+                self.assertEqual(v['a'], initial)
+
+    def test_generated_failures_discard_all_writes_and_keep_first_error_1000_cases(self):
+        rng = random.Random(713622)
+        errors = ('1/0', 'a[99]=1', 'int{"bad"}', 'outside[0]=8',
+                  'read{}', 'sum{[1,"bad"]}', 'apply{prior}', 'nested=edit a; end')
+        for trial in range(1000):
+            initial = [rng.randrange(30) for _ in range(3)]
+            operation = errors[trial % len(errors)]
+            with self.subTest(trial=trial, operation=operation):
+                evaluator, v = self.evaluate(
+                    f'a={initial}; outside=[0]; prior=edit a; a[0]=9; end; '
+                    f'e=edit a; a[0]=101; a[1]=102; {operation}; a[2]=103; end; '
+                    'r=apply{e}; sticky=e+prior; successor=edit e; 2/0; end; continued=1'
+                )
+                self.assert_failed(evaluator)
+                self.assertFalse(v['r'])
+                self.assertIs(v['r'].error, v['e'].error)
+                self.assertIs(v['sticky'].error, v['e'].error)
+                self.assertIs(v['successor'].error, v['e'].error)
+                self.assertEqual(v['a'], initial)
+                self.assertEqual(v['outside'], [0])
+                self.assertEqual(v['continued'], 1)
+
+    def test_generated_algebra_cannot_hide_shared_credits_1000_cases(self):
+        rng = random.Random(813852)
+        wrappers = ('{p}', 'compose{{{p}-{p},{p}}}', 'compose{{{q}-{q},{p}}}',
+                    '(({p}+noise)-noise)',
+                    'compose{{({q}+noise)-({q}+noise),{p}}}')
+        for trial in range(1000):
+            initial = [rng.randrange(100, 1000) for _ in range(4)]
+            amount = rng.randrange(1, 30)
+            first = wrappers[rng.randrange(len(wrappers))].format(p='x', q='y')
+            second = wrappers[rng.randrange(len(wrappers))].format(p='y', q='x')
+            with self.subTest(trial=trial, first=first, second=second):
+                _, v = self.evaluate(
+                    f'a={initial}; x=edit a; a[0]-={amount}; a[1]+={amount}; end; '
+                    f'y=edit a; a[2]-={amount}; a[1]+={amount}; end; '
+                    f'noise=edit a; a[3]+={rng.randrange(1, 8)}; end; '
+                    f'left={first}; right={second}; '
+                    'issues=conflicts{left,right}; failed=edit a; combined=left+right; end; '
+                    'r=apply{failed}'
+                )
+                self.assertTrue(v['left'])
+                self.assertTrue(v['right'])
+                self.assertTrue(v['issues'])
+                self.assertFalse(v['failed'])
+                self.assertFalse(v['r'])
+                self.assertEqual(v['a'], initial)
 
 
 class DistinctValueTests(unittest.TestCase):
