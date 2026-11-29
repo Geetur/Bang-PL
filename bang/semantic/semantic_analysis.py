@@ -380,12 +380,6 @@ class SemanticAnalysis:
         self._function_type(root, binding_name=root.name)
 
     def walk_edit(self, root):
-        if self.edit_depth:
-            self._error(
-                "nested edit blocks are not allowed; stage a successor with 'edit previous'", root
-            )
-        for target in root.roots:
-            self.walk_expression(target.root_expr)
         saved_scopes, saved_loop = self.scope_stack, self.loop_depth
         self.scope_stack = [
             {name: self.DYNAMIC_TYPE_CLASS() for name in scope} for scope in saved_scopes
@@ -393,7 +387,15 @@ class SemanticAnalysis:
         self.loop_depth = 0
         self.edit_depth += 1
         try:
-            self.walk_block(root.body)
+            # Staging captures runtime failures as values, including failures
+            # already predictable here. Keep those checks at execution time;
+            # unreachable branches must not create premature failed edits.
+            try:
+                for target in root.roots:
+                    self.walk_expression(target.root_expr)
+                self.walk_block(root.body)
+            except SemanticError:
+                pass
         finally:
             self.scope_stack, self.loop_depth = saved_scopes, saved_loop
             self.edit_depth -= 1

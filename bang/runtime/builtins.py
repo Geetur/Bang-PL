@@ -563,6 +563,8 @@ class BuiltinLibrary:
 
     def do_preview(self, bound, metadata):
         change = self.evaluator._require_edit(bound.values["input"], metadata)
+        if change.error is not None:
+            return change.error
         graph = change.before if bound.values.get("before", 0) else change.after
         return graph.preview(change.roots)
 

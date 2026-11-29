@@ -118,6 +118,7 @@ from bang.runtime.evaluator_nodes import (
     EditGraph,
     EditRevision,
     RuntimeEdit,
+    RuntimeEditError,
     RuntimeEditReceipt,
     RuntimeEditResult,
     edit_kind,
@@ -699,14 +700,24 @@ class Evaluator:
             try:
                 return base.public_field(name)
             except KeyError:
-                self._error("edit fields are before, after, changes, and count", metadata)
+                self._error(
+                    "edit fields are ok, error, before, after, changes, and count", metadata
+                )
+        if type(base) is RuntimeEditError:
+            if name in RuntimeEditError.__dataclass_fields__:
+                return getattr(base, name)
+            self._error(
+                "edit error fields are kind, message, line, column, end_column, source, diagnostic",
+                metadata,
+            )
         if type(base) is RuntimeEditResult:
-            values = {"ok": int(base.ok), "receipt": base.receipt or 0}
+            values = {"ok": int(base.ok), "receipt": base.receipt or 0,
+                      "error": base.error if base.error is not None else 0}
             if name == "conflicts":
                 return base.conflict_values()
             if name in values:
                 return values[name]
-            self._error("edit result fields are ok, receipt, and conflicts", metadata)
+            self._error("edit result fields are ok, error, receipt, and conflicts", metadata)
         if type(base) is RuntimeEditReceipt:
             if name == "edit":
                 return base.transition
@@ -768,9 +779,11 @@ class Evaluator:
                 for index, name in enumerate(left_hand.field):
                     metadata = field_location(left_hand, index)
                     if index == len(left_hand.field) - 1:
-                        if type(target) in (RuntimeEdit, RuntimeEditResult, RuntimeEditReceipt):
+                        if type(target) in (
+                            RuntimeEdit, RuntimeEditResult, RuntimeEditReceipt, RuntimeEditError
+                        ):
                             self._error(
-                                "edit values, results, and receipts are read-only", metadata
+                                "edit values, errors, results, and receipts are read-only", metadata
                             )
                         if type(target) is not self.RUN_TIME_INSTANCE or name not in target.fields:
                             self._error(field_error_message(target, name), metadata)
@@ -875,6 +888,7 @@ class Evaluator:
             self.RUN_TIME_INSTANCE,
             RUN_TIME_BUILTIN,
             RuntimeEdit,
+            RuntimeEditError,
             RuntimeEditReceipt,
             RuntimeEditResult,
         )
@@ -1103,6 +1117,10 @@ class Evaluator:
 
     def _eval_binary_values(self, root, left, right):
         try:
+            if type(left) is RuntimeEditError or type(right) is RuntimeEditError:
+                if root.op in (self.T_EQ_ENUM_VAL, self.T_NEQ_ENUM_VAL):
+                    return left is right if root.op == self.T_EQ_ENUM_VAL else left is not right
+                self._error(operator_message(root.op, left, right), root.meta_data)
             if type(left) is RuntimeEdit or type(right) is RuntimeEdit:
                 return self._edit_operator(root, left, right)
             if self._edit_context is not None:
@@ -1786,6 +1804,28 @@ class Evaluator:
         if self._edit_context is not None:
             self._error("nested edit staging is not allowed; use 'edit previous'", root.meta_data)
         try:
+            change = yield self._stage_edit_steps(root)
+        except EvaluatorError as error:
+            # Store data only. Retaining the exception/traceback would retain the
+            # abandoned staging graph and resumable execution frames as well.
+            captured = RuntimeEditError(
+                "runtime", error.msg, error.row, error.start, error.end or error.start,
+                error._get_real_error_line(), str(error),
+            )
+            change = RuntimeEdit(
+                self, EditGraph({}, {}), EditGraph({}, {}), frozenset(), frozenset(), {}, (),
+                frozenset(), frozenset(), {}, captured,
+            )
+        if root.return_result:
+            if not self.func_depth:
+                self._error("'return edit' is only valid inside a function", root.meta_data)
+            raise _ReturnSignal(change)
+        if root.left_hand is not None:
+            yield self._assignment_steps(root.left_hand, root.op, root, lambda: change)
+        return change
+
+    def _stage_edit_steps(self, root):
+        try:
             graph = EditGraph.capture(self, self.scope_stack)
             context = EditContext(self, graph, (), (), root.meta_data)
         except (ValueError, TypeError, RecursionError) as error:
@@ -1820,6 +1860,8 @@ class Evaluator:
                 self._error("a predecessor edit must be the only edit target", root.meta_data)
             if previous is not None:
                 self._require_edit(previous, root.meta_data)
+                if previous.error is not None:
+                    return previous
                 selector_reads = {key for key in context.reads
                                   if type(graph.value(key)) is not RuntimeEdit}
                 for anchor, state in previous.after.states.items():
@@ -1859,12 +1901,6 @@ class Evaluator:
         finally:
             self.scope_stack, self.loop_depth = saved_scopes, saved_loop
             self._edit_context = None
-        if root.return_result:
-            if not self.func_depth:
-                self._error("'return edit' is only valid inside a function", root.meta_data)
-            raise _ReturnSignal(change)
-        if root.left_hand is not None:
-            yield self._assignment_steps(root.left_hand, root.op, root, lambda: change)
         return change
 
     def _edit_sort_key(self, location):
@@ -2115,6 +2151,8 @@ class Evaluator:
                 message, line, column)
 
     def _edit_stale(self, change):
+        if change.error is not None:
+            return change.failure_issues()
         issues = []
         anchors = {key[0] for key in change.reads | change.writes}
         live = EditGraph({anchor: anchor.state() for anchor in anchors},
@@ -2138,6 +2176,8 @@ class Evaluator:
         return left[1] == right[1] or EDIT_WHOLE in (left[1], right[1])
 
     def _edit_subset(self, left, right):
+        if left.error is not None or right.error is not None:
+            return left == right
         if not left.writes <= right.writes or not set(left.roots) <= set(right.roots):
             return False
         if not (left.reads | left.writes) <= (right.reads | right.writes):
@@ -2169,6 +2209,10 @@ class Evaluator:
         return tuple(entries[item] for item in (key, EDIT_WHOLE) if item in entries)
 
     def _edit_plan_conflicts(self, left, right, *, sequential=False):
+        if left.error is not None:
+            return left.failure_issues()
+        if right.error is not None:
+            return right.failure_issues()
         issues, seen = [], set()
         left_keys, right_keys = left.reads | left.writes, right.reads | right.writes
         left_written = {key[0] for key in left.writes}
@@ -2252,6 +2296,10 @@ class Evaluator:
 
     def _combine_edits(self, left, right, metadata, *, sequential=False):
         left, right = self._require_edit(left, metadata), self._require_edit(right, metadata)
+        if left.error is not None:
+            return left
+        if right.error is not None:
+            return right
         if not sequential and left == right:
             return left
         issues = self._edit_plan_conflicts(left, right, sequential=sequential)
@@ -2316,6 +2364,10 @@ class Evaluator:
                            left.locations | right.locations)
 
     def _subtract_edits(self, left, right, metadata):
+        if left.error is not None:
+            return left
+        if right.error is not None:
+            return right
         if not self._edit_subset(right, left):
             self._error("edit subtraction requires an included edit", metadata)
         remaining = left.writes - right.writes
@@ -2331,6 +2383,8 @@ class Evaluator:
 
     def _inverse_edit(self, value, metadata):
         change = self._require_edit(value, metadata)
+        if change.error is not None:
+            return change
         values = {key: change.before.value(key) for key in change.writes}
         after = self._edit_project(change.after, values)
         reads = set(change.writes)
@@ -2394,6 +2448,8 @@ class Evaluator:
         if self._edit_context is not None:
             self._error("apply and undo are not allowed while staging an edit", metadata)
         change = self._require_edit(value, metadata)
+        if change.error is not None:
+            return RuntimeEditResult(False, error=change.error)
         issues = self._edit_stale(change)
         if issues:
             return RuntimeEditResult(False, issues=issues)

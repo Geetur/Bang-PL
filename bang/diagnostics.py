@@ -63,6 +63,7 @@ _TYPE_NAMES = {
     "runtime_dataclass": "record constructor",
     "runtime_instance": "record",
     "RuntimeEdit": "edit",
+    "RuntimeEditError": "edit error",
     "RuntimeEditReceipt": "edit receipt",
     "RuntimeEditResult": "edit result",
     "NumberType": "number",

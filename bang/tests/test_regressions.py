@@ -2028,6 +2028,16 @@ class IORuntimeTests(unittest.TestCase):
 
 
 class EditTests(unittest.TestCase):
+    def assert_failed(self, evaluator, message=None, name='e'):
+        change = evaluator.scope_stack[0][name]
+        self.assertFalse(change)
+        self.assertEqual(change.public_field('ok'), 0)
+        self.assertEqual(len(change), 0)
+        self.assertIsNotNone(change.error)
+        if message is not None:
+            self.assertRegex(change.error.message, message)
+        return change
+
     def evaluate(self, code, **options):
         evaluator = compile_program(code, **options)
         evaluator.eval_program()
@@ -2248,15 +2258,16 @@ class EditTests(unittest.TestCase):
             with self.subTest(operation=operation):
                 evaluator = compile_program(f'a=[0]; alias=print; e=edit a; {operation}; end')
                 output = io.StringIO()
-                with contextlib.redirect_stdout(output), self.assertRaisesRegex(EvaluatorError, 'not allowed'):
+                with contextlib.redirect_stdout(output):
                     evaluator.eval_program()
+                self.assert_failed(evaluator, 'not allowed')
                 self.assertEqual(output.getvalue(), '')
                 self.assertEqual(evaluator.scope_stack[0]['a'], [0])
                 self.assertIsNone(evaluator._edit_context)
                 self.assertEqual(len(evaluator.scope_stack), 1)
         evaluator = compile_program('a=[0]; fn bad {}; a[0]=9; return a; end; e=edit bad{}; end')
-        with self.assertRaisesRegex(EvaluatorError, 'undeclared target'):
-            evaluator.eval_program()
+        evaluator.eval_program()
+        self.assert_failed(evaluator, 'undeclared target')
         self.assertEqual(evaluator.scope_stack[0]['a'], [0])
 
     def test_external_mutation_rejected_even_through_aliases(self):
@@ -2266,8 +2277,8 @@ class EditTests(unittest.TestCase):
                     'a=[0]; other=[1]; alias=other; fn helper {}; other[0]=9; end; '
                     f'e=edit a; a[0]=2; {statement}; end'
                 )
-                with self.assertRaisesRegex(EvaluatorError, 'undeclared target'):
-                    evaluator.eval_program()
+                evaluator.eval_program()
+                self.assert_failed(evaluator, 'undeclared target')
                 self.assertEqual(evaluator.scope_stack[0]['a'], [0])
                 self.assertEqual(evaluator.scope_stack[0]['other'], [1])
 
@@ -2291,8 +2302,8 @@ class EditTests(unittest.TestCase):
                 evaluator = compile_program(
                     f'{setup}; fn f {{}}; {statement}; end; e=edit f; f{{}}; end'
                 )
-                with self.assertRaisesRegex(EvaluatorError, 'undeclared target'):
-                    evaluator.eval_program()
+                evaluator.eval_program()
+                self.assert_failed(evaluator, 'undeclared target')
                 self.assertEqual(evaluator.scope_stack[0][name], expected)
 
     def test_interpolation_iteration_and_callback_reads_are_guarded(self):
@@ -2340,8 +2351,9 @@ class EditTests(unittest.TestCase):
                     f'e=edit a; {operation}; end'
                 )
                 output = io.StringIO()
-                with contextlib.redirect_stdout(output), self.assertRaises(EvaluatorError):
+                with contextlib.redirect_stdout(output):
                     evaluator.eval_program()
+                self.assert_failed(evaluator)
                 self.assertEqual(output.getvalue(), '')
                 self.assertEqual(evaluator.scope_stack[0]['a'], [1])
 
@@ -2440,22 +2452,25 @@ class EditTests(unittest.TestCase):
         for operation in ('1/0', 'a[99]=1', 'int{"bad"}'):
             with self.subTest(operation=operation):
                 evaluator = compile_program(
-                    f'a=[1]; fn f {{}}; e=edit a; a[0]=2; {operation}; end; end; f{{}}',
-                    analyze=False,
+                    f'a=[1]; fn f {{}}; e=edit a; a[0]=2; {operation}; end; '
+                    'return e; end; result=f{}; after=7'
                 )
-                with self.assertRaises(EvaluatorError):
-                    evaluator.eval_program()
+                evaluator.eval_program()
+                self.assert_failed(evaluator, name='result')
+                self.assertEqual(evaluator.scope_stack[0]['after'], 7)
                 self.assertEqual(evaluator.scope_stack[0]['a'], [1])
                 self.assertEqual((len(evaluator.scope_stack), evaluator.func_depth, evaluator.loop_depth),
                                  (1, 0, 0))
                 self.assertIsNone(evaluator._edit_context)
 
     def test_control_flow_cannot_escape_edit_but_helper_returns_work(self):
-        for body in ('return 1', 'break', 'continue', 'e=edit a; end'):
+        with self.assertRaises(Exception) as failure:
+            compile_program('a=[0]; fn f {}; e=edit a; return 1; end; end')
+        self.assertEqual(type(failure.exception).__name__, 'ParserError')
+        for body in ('break', 'continue', 'nested=edit a; end'):
             with self.subTest(body=body):
-                with self.assertRaises(Exception) as failure:
-                    compile_program(f'a=[0]; fn f {{}}; e=edit a; {body}; end; end')
-                self.assertIn(type(failure.exception).__name__, ('ParserError', 'SemanticError'))
+                evaluator, _ = self.evaluate(f'a=[0]; e=edit a; {body}; end')
+                self.assert_failed(evaluator)
         _, v = self.evaluate(
             'a=[0]; e=edit a; fn f {x} return x+1; '
             'for i 3; if i==1; continue; end; a[0]+=f{i}; end; end; r=apply{e}'
@@ -2472,8 +2487,9 @@ class EditTests(unittest.TestCase):
         ):
             with self.subTest(field=field, program=program):
                 evaluator = compile_program(program)
-                with patch.object(Evaluator, field, limit), self.assertRaises(EvaluatorError):
+                with patch.object(Evaluator, field, limit):
                     evaluator.eval_program()
+                self.assert_failed(evaluator, 'limit|too many')
                 self.assertIsNone(evaluator._edit_context)
                 self.assertEqual(len(evaluator.scope_stack), 1)
 
@@ -2564,6 +2580,164 @@ class EditTests(unittest.TestCase):
                 self.assertEqual(v['result'], expected)
                 self.assertTrue(v['u'])
                 self.assertEqual(v['a'], start)
+
+    def test_first_runtime_error_aborts_the_entire_edit(self):
+        evaluator, v = self.evaluate(
+            'a=[0]; b=[1]; e=edit a,b; a[0]=7; b[0]=8; '
+            'a[0]=1/0; a[0]=99; b[0]=100; int{"later error"}; end; continued=1'
+        )
+        self.assert_failed(evaluator, 'division by zero')
+        self.assertEqual((v['a'], v['b'], v['continued']), ([0], [1], 1))
+        self.assertEqual(v['e'].change_values(), [])
+        self.assertEqual(v['e'].reads, frozenset())
+        self.assertEqual(v['e'].before.states, {})
+
+    def test_failed_edit_holds_readonly_source_diagnostics(self):
+        evaluator, v = self.evaluate(
+            'a=[0]\ne=edit a\n    a[0]=1/0\n    missing{}\nend\n'
+            'message=e.error.message; source=e.error.source; line=e.error.line; '
+            'column=e.error.column; diagnostic=e.error.diagnostic; '
+            'attempt=edit a; e.error.message="overwritten"; end'
+        )
+        self.assert_failed(evaluator, 'division by zero')
+        self.assertEqual(v['message'], 'division by zero')
+        self.assertEqual(v['line'], 3)
+        self.assertEqual(v['source'].strip(), 'a[0]=1/0')
+        self.assertGreater(v['column'], 0)
+        self.assertIn('[EvaluatorError] Line 3', v['diagnostic'])
+        self.assert_failed(evaluator, 'read-only', name='attempt')
+
+    def test_runtime_failure_in_helper_callback_and_default_stops_callers(self):
+        for setup, operation in (
+            ('fn f {}; a[0]=7; return 1/0; end', 'f{}'),
+            ('fn f {x=1/0} return x', 'f{}'),
+            ('fn f {x}; a[0]+=1; return 10/x; end', 'map{[1,0,2],f}'),
+            ('fn f {n}; if n; return f{n-1}; end; return 1/0; end', 'f{200}'),
+        ):
+            with self.subTest(operation=operation, setup=setup):
+                evaluator, v = self.evaluate(
+                    f'a=[0]; {setup}; e=edit a; {operation}; a[0]=99; end; continued=1'
+                )
+                self.assert_failed(evaluator, 'division by zero')
+                self.assertEqual((v['a'], v['continued']), ([0], 1))
+
+    def test_failed_edits_propagate_through_algebra_and_successors(self):
+        evaluator, v = self.evaluate(
+            'a=[0]; bad=edit a; 1/0; end; later=edit a; int{"bad"}; end; '
+            'good=edit a; a[0]=9; end; '
+            'plans=[bad+good,good+bad,bad-good,good-bad,compose{bad,good},'
+            'compose{good,bad},inverse{bad},bad+later,compose{bad,later}]; '
+            'next=edit bad; a[0]=77; end; plans[:]=plans+[next]; '
+            'for plan plans; assert{plan.error==bad.error}; '
+            'r=apply{plan}; assert{!r.ok && r.receipt==0 && r.error==bad.error}; end; '
+            'acc=bad; acc+=edit a; a[0]=10; end'
+        )
+        self.assert_failed(evaluator, 'division by zero', name='bad')
+        self.assert_failed(evaluator, 'division by zero', name='acc')
+        self.assertIs(v['acc'].error, v['bad'].error)
+        self.assertEqual(v['a'], [0])
+
+    def test_failure_and_empty_success_have_distinct_status(self):
+        evaluator, v = self.evaluate(
+            'a=[0]; good=edit a; end; bad=edit a; 1/0; end; '
+            'assert{good && good.ok && good.error==0}; assert{!bad && !bad.ok}; '
+            'assert{len{good}==0 && len{bad}==0}; r=apply{bad}; '
+            'same=r.error==bad.error; view=preview{bad}; rows=changes{bad}; '
+            'issues=conflicts{good,bad}; issues[0].message="changed"; '
+            'live=conflicts{bad}; before=bad.before; after=bad.after'
+        )
+        self.assert_failed(evaluator, 'division by zero', name='bad')
+        self.assertTrue(v['same'])
+        self.assertIs(v['view'], v['bad'].error)
+        self.assertIs(v['before'], v['bad'].error)
+        self.assertIs(v['after'], v['bad'].error)
+        self.assertEqual(v['rows'], [])
+        self.assertEqual(v['live'][0].fields['kind'], 'staging_error')
+        self.assertEqual(v['live'][0].fields['message'], 'division by zero')
+
+    def test_semantic_value_errors_are_deferred_to_edit_execution(self):
+        for body, expected in (
+            ('missing{}', "not initialized 'missing'"),
+            ('map{[1],2}', 'must be callable'),
+            ('sort{[1],inplace=true}', "no option 'inplace'"),
+            ('read{none}', 'not allowed'),
+        ):
+            with self.subTest(body=body):
+                evaluator, v = self.evaluate(
+                    f'a=[0]; e=edit a; {body}; end; continued=1'
+                )
+                self.assert_failed(evaluator, expected)
+                self.assertEqual((v['a'], v['continued']), ([0], 1))
+        _, v = self.evaluate('a=[0]; e=edit a; if false; missing{}; end; a[0]=2; end')
+        self.assertTrue(v['e'])
+        self.assertIsNone(v['e'].error)
+
+    def test_root_selector_failure_is_captured_before_body(self):
+        for root, setup, expected in (
+            ('missing', '', 'not initialized'),
+            ('a[99]', '', 'out of bounds'),
+            ('choose{}', 'fn choose {} return 1/0;', 'division by zero'),
+        ):
+            with self.subTest(root=root):
+                evaluator, v = self.evaluate(
+                    f'a=[0]; {setup} e=edit {root}; a[0]=9; end; continued=1'
+                )
+                self.assert_failed(evaluator, expected)
+                self.assertEqual((v['a'], v['continued']), ([0], 1))
+
+    def test_failed_return_edit_and_failed_edit_inside_loop_can_recover_outside(self):
+        _, v = self.evaluate(
+            'a=[0]; fn plan {n}; return edit a; a[0]=10/n; end; end; '
+            'failures=0; successes=0; '
+            'for n [0,2,0,5]; proposal=plan{n}; if proposal.ok; '
+            'successes+=apply{proposal}.ok; else; failures+=1; end; end'
+        )
+        self.assertEqual((v['failures'], v['successes'], v['a']), (2, 2, [2.0]))
+
+    def test_failed_edits_release_the_abandoned_graph(self):
+        evaluator, _ = self.evaluate(
+            'a=[0]; e=edit a; local=[[1],[2]]; a[0]=local; 1/0; end'
+        )
+        self.assert_failed(evaluator)
+        gc.collect()
+        self.assertEqual(len(evaluator._edit_handles), 0)
+
+    def test_runtime_errors_outside_edits_still_raise(self):
+        evaluator = compile_program('a=[0]; e=edit a; 1/0; end; 2/0')
+        with self.assertRaisesRegex(EvaluatorError, 'division by zero'):
+            evaluator.eval_program()
+        self.assert_failed(evaluator)
+
+    def test_call_depth_failure_does_not_poison_the_next_attempt(self):
+        evaluator, v = self.evaluate(
+            'a=[0]; fn recurse {} return recurse{}; '
+            'bad=edit a; a[0]=9; recurse{}; end; '
+            'good=edit a; a[0]=3; end; r=apply{good}', max_call_depth=8
+        )
+        self.assert_failed(evaluator, 'call depth', name='bad')
+        self.assertTrue(v['r'])
+        self.assertEqual(v['a'], [3])
+
+    def test_freeze_failure_becomes_a_failed_value_without_partial_writes(self):
+        evaluator = compile_program('a=[0]; e=edit a; a[0]=9; end; continued=1')
+        with patch.object(evaluator, '_finish_edit', side_effect=ValueError('snapshot limit')):
+            evaluator.eval_program()
+        self.assert_failed(evaluator, 'snapshot limit')
+        self.assertEqual(evaluator.scope_stack[0]['a'], [0])
+        self.assertEqual(evaluator.scope_stack[0]['continued'], 1)
+        self.assertIsNone(evaluator._edit_context)
+
+    def test_cli_reports_captured_failure_as_data_and_exits_successfully(self):
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / 'program.bang'
+            source.write_text(
+                'a=[0]; e=edit a; a[0]=7; 1/0; a[0]=9; end; '
+                'print{e.ok,e.error.message,a}; print{"continued"}', encoding='utf-8'
+            )
+            result = run_documented_program(source)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, '0 division by zero [0]\ncontinued\n')
+        self.assertEqual(result.stderr, '')
 
     def test_random_structural_successor_composition_matches_reference(self):
         rng = random.Random(831)

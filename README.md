@@ -39,7 +39,7 @@ The interpreter is also part of the project. Parsing, checking, and execution li
 ## Key Language Features
 
 * **Array-centric operators:** concatenate with `+`, remove matching elements with `-`, and perform element-wise `*`, `/`, and `//`, including singleton broadcasting. `[1,2] * 2` repeats each element and produces `[1,1,2,2]`.
-* **First-class edits:** `change = edit target ... end` stages an isolated change. Preview it, merge compatible changes, compose successors, apply atomically, and undo with a receipt that checks for intervening changes.
+* **First-class edits:** `change = edit target ... end` stages an isolated change. Runtime failures become immutable error values on the edit. Preview valid edits, merge compatible changes, compose successors, apply atomically, and undo with a receipt that checks for intervening changes.
 * **Indexing, slicing, and destructuring:** `grid[row,column]` or `grid[row][column]`, `values[1:5]`, `values[::-1]`, `[a,b] = pair`, and `for [name,score] results`.
 * **Readable multiline expressions:** calls, arrays, indexes, and grouped expressions continue across newlines inside balanced delimiters. Trailing commas are accepted.
 * **Interpolated strings:** `f"{name} scored {score} points"`, literal brace escaping, and checked string escapes such as `\n`, `\"`, and `\\`.
@@ -439,7 +439,7 @@ numeric `1`/`0`; omit an optional callback to disable it.
 | `group_by` | One iterable plus a required `key` callback. Groups original items into arrays. |
 | `read` | Omit input to read stdin through EOF, or supply a UTF-8 file path. `lines=true` returns lines. |
 | `write` | Text input plus required `path`; `append=false`. Returns the number of UTF-8 bytes written. |
-| `apply` | One edit; returns a result with `ok`, `receipt`, and `conflicts`. |
+| `apply` | One edit; returns a result with `ok`, `error`, `receipt`, and `conflicts`. |
 | `undo` | One successful application receipt; returns another checked result. |
 | `preview` / `changes` | One edit or receipt; detached target preview or change records. `preview` accepts `before=true`. |
 | `inverse` | One edit or receipt; returns its guarded reverse transition. |
@@ -557,6 +557,8 @@ rejected. The limit is 4,300 digits in any base.
 
 An edit lets you try a change before committing it. The block runs against an
 isolated snapshot; the original values stay available until `apply` succeeds.
+Every edit has `ok` and `error` fields. A successful edit is truthy, including
+an empty successful edit. A failed edit is falsy.
 
 ```bang
 data Item [price, quantity]
@@ -576,6 +578,32 @@ if result
 end
 print{item.quantity}                 # 2
 ```
+
+The first runtime error stops staging immediately. Earlier staged writes are
+discarded, later statements are skipped, and execution continues after `end`:
+
+```bang
+values = [1]
+attempt = edit values
+    values[0] = 7
+    values[0] = 10 / 0
+    values[0] = 99
+end
+
+assert{!attempt.ok}
+print{attempt.error.message}         # division by zero
+print{values}                       # [1]
+result = apply{attempt}
+assert{!result.ok && result.error == attempt.error}
+```
+
+The error retains its message, source line, and location. Edit/error fields are
+read-only. Merging, subtracting, composing, inverting, or staging a successor
+from a failed edit preserves its error; a later successful change cannot erase
+it. For two failed operands, the left operand's error is retained. Recovery
+happens in the surrounding program, which can inspect the error and construct
+a fresh attempt. Syntax errors remain compilation errors, and Ctrl+C interrupts
+execution normally.
 
 `edit a, b` declares multiple targets. An identifier includes its binding and
 the data reachable from its value; a field/index expression selects an existing
@@ -635,10 +663,12 @@ targets. Even changing a tracked value away and back invalidates the old edit.
 `undo{receipt}` checks that reversal is still valid; its successful receipt can
 itself be undone to redo. Keep the receipt from the latest operation.
 
-`preview{change}` / `change.after`, `change.before`, and `changes{change}` return
-detached data snapshots. `change.count` and `len{change}` count writes. Edit
-values, results, and receipts are read-only. Functions retain their callable
-identity in previews, as they do in ordinary Bang copies.
+For a valid edit, `preview{change}` / `change.after`, `change.before`, and
+`changes{change}` return detached data snapshots. A failed edit has no retained
+writes; its previews return the error value, and `changes` returns an empty
+array. `change.count` and `len{change}` count writes. Edit values, errors,
+results, and receipts are read-only. Functions retain their callable identity
+in previews, as they do in ordinary Bang copies.
 
 The reference interpreter tracks individual fields, existing dictionary keys,
 and array positions. Slices, resizing, in-place sorting, and dictionary key

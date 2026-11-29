@@ -106,15 +106,25 @@ def format_value(value):
         elif typ is runtime_dataclass:
             output.append(f"<data {current.name} [{', '.join(current.fields)}]>")
         elif typ is RuntimeEdit:
-            output.append(f"<edit: {len(current.writes)} changes>")
-            if not quoted and current.writes:
+            if current.error is not None:
+                output.append("<failed edit: ")
+                tasks.extend((("text", ">", False), ("value", current.error, False)))
+            else:
+                output.append(f"<edit: {len(current.writes)} changes>")
+            if current.error is None and not quoted and current.writes:
                 tasks.append(("value", current.change_values(), True))
+        elif typ is RuntimeEditError:
+            output.append(f"{current.message} (line {current.line}, column {current.column})")
         elif typ is RuntimeEditReceipt:
             output.append(f"<edit receipt: {len(current.transition.writes)} changes>")
         elif typ is RuntimeEditResult:
-            output.append(
-                "<edit applied>" if current.ok else f"<edit conflict: {len(current.issues)}>"
-            )
+            if current.error is not None:
+                output.append("<edit application failed: ")
+                tasks.extend((("text", ">", False), ("value", current.error, False)))
+            else:
+                output.append(
+                    "<edit applied>" if current.ok else f"<edit conflict: {len(current.issues)}>"
+                )
         elif typ in (list, dict, set, frozenset, runtime_instance):
             identity = id(current)
             if typ is list:
@@ -398,6 +408,20 @@ def edit_label(location):
 
 
 @dataclass(frozen=True, eq=False)
+class RuntimeEditError:
+    kind: str
+    message: str
+    line: int
+    column: int
+    end_column: int
+    source: str
+    diagnostic: str
+
+    def __deepcopy__(self, memo):
+        return self
+
+
+@dataclass(frozen=True, eq=False)
 class RuntimeEdit:
     owner: Any
     before: EditGraph
@@ -409,6 +433,7 @@ class RuntimeEdit:
     allowed: frozenset
     bindings: frozenset
     locations: dict
+    error: RuntimeEditError | None = None
 
     __hash__ = None
 
@@ -419,11 +444,13 @@ class RuntimeEdit:
         return len(self.writes)
 
     def __bool__(self):
-        return bool(self.writes)
+        return self.error is None
 
     def __eq__(self, other):
         if type(other) is not RuntimeEdit or self.owner is not other.owner:
             return False
+        if self.error is not None or other.error is not None:
+            return self.error is other.error
         if ((self.writes, self.reads, frozenset(self.roots))
                 != (other.writes, other.reads, frozenset(other.roots))):
             return False
@@ -464,15 +491,24 @@ class RuntimeEdit:
         return result
 
     def public_field(self, name):
+        if name == "ok":
+            return int(self.error is None)
+        if name == "error":
+            return self.error if self.error is not None else 0
         if name == "before":
-            return self.before.preview(self.roots)
+            return self.error if self.error is not None else self.before.preview(self.roots)
         if name == "after":
-            return self.after.preview(self.roots)
+            return self.error if self.error is not None else self.after.preview(self.roots)
         if name == "changes":
             return self.change_values()
         if name == "count":
             return len(self.writes)
         raise KeyError(name)
+
+    def failure_issues(self):
+        error = self.error
+        return (("staging_error", 0, "stage", "valid edit", error.message, error.message,
+                 error.line, error.column),) if error is not None else ()
 
 
 @dataclass(frozen=True, eq=False)
@@ -488,6 +524,7 @@ class RuntimeEditResult:
     ok: bool
     receipt: RuntimeEditReceipt | None = None
     issues: tuple = ()
+    error: RuntimeEditError | None = None
 
     def __deepcopy__(self, memo):
         return self
