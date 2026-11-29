@@ -9,6 +9,7 @@ from bang.semantic.semantic_nodes import (
     DataClassType,
     DictType,
     DynamicType,
+    ErrorType,
     FrozenSetType,
     FunctionType,
     NoneType,
@@ -25,6 +26,8 @@ def fact_kind(fact):
     if type(fact) is DynamicType:
         return "unknown"
     if type(fact) in CALLABLES:
+        return "callable"
+    if type(fact) is ErrorType and fact.constructor:
         return "callable"
     if type(fact) in ITERABLES:
         return "iterable"
@@ -48,9 +51,15 @@ def set_contents(bound):
         return None
     unique = {}
     for item in items:
-        if type(item) not in (NumberType, BoolType, NoneType, StringType) or item.value is None:
+        if type(item) is NoneType:
+            key = ("none",)
+        elif type(item) is ErrorType:
+            key = ("error",)
+        elif type(item) in (NumberType, BoolType, StringType) and item.value is not None:
+            key = ("scalar", item.value)
+        else:
             return None
-        unique.setdefault(item.value, item)
+        unique.setdefault(key, item)
     return list(unique.values())
 
 
@@ -112,7 +121,7 @@ def check_collection_helpers(checker, root, name, options):
     if name == "enumerate" and "start" in options:
         start = options["start"]
         if type(start) is not DynamicType and (
-            type(start) not in (NumberType, BoolType, NoneType)
+            type(start) not in (NumberType, BoolType)
             or known(start) is not MISSING
             and type(known(start)) not in (int, bool)
         ):
@@ -140,7 +149,6 @@ def check_text_helpers(checker, root, name, options):
     if name == "float" and type(options["input"]) not in (
         NumberType,
         BoolType,
-        NoneType,
         StringType,
         DynamicType,
     ):
@@ -169,13 +177,13 @@ def infer_builtin(checker, root, name, arguments):
         if type(fact) is DynamicType:
             continue
         value = known(fact)
-        if type(fact) not in (NumberType, BoolType, NoneType) or (
+        if type(fact) not in (NumberType, BoolType) or (
             value is not MISSING and (type(value) not in (int, bool) or value not in (0, 1))
         ):
             checker._error(f"{name} option '{flag}' must be true or false (1 or 0)", root)
     for callback in spec.callbacks:
         if callback in options and not bound.uncertain_order:
-            if type(options[callback]) not in CALLABLES + (DynamicType,):
+            if fact_kind(options[callback]) not in ("callable", "unknown"):
                 checker._error(f"{name} option '{callback}' must be callable", root)
     if name in ("apply", "undo"):
         checker._invalidate_call_facts()
@@ -217,7 +225,9 @@ def infer_builtin(checker, root, name, arguments):
                 checker._invalidate_mutable_facts([value])
     if name in ("map", "filter", "reduce") or any(key in options for key in spec.callbacks):
         checker._invalidate_call_facts()
-    if name in ("print", "len", "int", "float", "any", "all", "assert", "write"):
+    if name in ("print", "assert"):
+        return NoneType()
+    if name in ("len", "int", "float", "any", "all", "write"):
         return NumberType(None)
     if name == "input" and "eof" in options and type(options["eof"]) is not StringType:
         return DynamicType()

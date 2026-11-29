@@ -2,6 +2,7 @@
 # and every line construct such as if, elif, fn, converted into its respective
 # node. line-wise, the program is syntactically valid
 
+from dataclasses import replace
 from math import isfinite
 
 from bang.diagnostics import render_error, source_span
@@ -20,6 +21,7 @@ from bang.lexing.lexer_tokens import (
     T_DOT_ENUM_VAL,
     T_DSLASH_ENUM_VAL,
     T_EDIT_ENUM_VAL,
+    T_ERROR_ENUM_VAL,
     T_ELIF_ENUM_VAL,
     T_ELSE_ENUM_VAL,
     T_END_ENUM_VAL,
@@ -74,6 +76,7 @@ from bang.parsing.parser_nodes import (
     ELIF_NODE_CLASS,
     ELSE_NODE_CLASS,
     END_NODE_CLASS,
+    ERROR_LITERAL_NODE_CLASS,
     EXPRESSION_NODE_CLASS,
     FIELD_ACCESS_NODE_CLASS,
     FLOAT_LITERAL_NODE_CLASS,
@@ -365,6 +368,7 @@ class ExpressionParser:
         T_FLOAT_ENUM_VAL,
         T_BOOL_ENUM_VAL,
         T_NONE_ENUM_VAL,
+        T_ERROR_ENUM_VAL,
         T_IDENT_ENUM_VAL,
         T_LBRACKET_ENUM_VAL,
         T_LPAREN_ENUM_VAL,
@@ -403,6 +407,7 @@ class ExpressionParser:
             (True if tok.value == "true" else False), tok
         ),
         T_NONE_ENUM_VAL: lambda tok: NONE_LITERAL_NODE_CLASS(tok.value, tok),
+        T_ERROR_ENUM_VAL: lambda tok: ERROR_LITERAL_NODE_CLASS(tok.value, tok),
         T_STRING_ENUM_VAL: lambda tok: STRING_LITERAL_NODE_CLASS(tok.value, tok),
     }
 
@@ -410,6 +415,7 @@ class ExpressionParser:
         INTEGER_LITERAL_NODE_CLASS,
         FLOAT_LITERAL_NODE_CLASS,
         NONE_LITERAL_NODE_CLASS,
+        ERROR_LITERAL_NODE_CLASS,
         BOOLEAN_LITERAL_NODE_CLASS,
     )
 
@@ -889,7 +895,12 @@ class ExpressionParser:
                 data_keyword_token.column_end,
             )
 
-        list_of_field_names = self.shunting_yard_algo(line[2:])
+        field_tokens = [
+            replace(token, type_enum_id=self.T_IDENT_ENUM_VAL)
+            if token.type_enum_id in (T_EDIT_ENUM_VAL, T_ERROR_ENUM_VAL) else token
+            for token in line[2:]
+        ]
+        list_of_field_names = self.shunting_yard_algo(field_tokens)
         # obviously instead of doing two o(n) passes over the
         # elements list we could just do one
         # more complex for loop, but in the vast,
@@ -1324,7 +1335,7 @@ class ExpressionParser:
             tok = line[tok_idx]
             tok_type_id = tok.type_enum_id
             # A member name is contextual: receipt.edit names a field, not a block.
-            if (tok_type_id == T_EDIT_ENUM_VAL and tok_idx
+            if (tok_type_id in (T_EDIT_ENUM_VAL, T_ERROR_ENUM_VAL) and tok_idx
                     and line[tok_idx - 1].type_enum_id == self.T_DOT_ENUM_VAL):
                 tok_type_id = self.T_IDENT_ENUM_VAL
 

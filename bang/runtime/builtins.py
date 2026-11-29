@@ -10,6 +10,7 @@ from bang.diagnostics import type_name
 from bang.lexing.lexer_tokens import T_PLUS_ENUM_VAL
 from bang.parsing.parser_nodes import BinOpNode
 from bang.runtime.evaluator_nodes import (
+    ERROR_VALUE,
     RUN_TIME_BUILTIN,
     RUN_TIME_DATACLASS,
     RUN_TIME_FUNCTION,
@@ -50,7 +51,7 @@ def _io_error_message(error):
 
 
 def runtime_kind(value):
-    if type(value) in CALLABLE_TYPES:
+    if value is ERROR_VALUE or type(value) in CALLABLE_TYPES:
         return "callable"
     if type(value) in ITERABLE_TYPES:
         return "iterable"
@@ -82,7 +83,7 @@ class BuiltinLibrary:
                 if type(value) not in (int, bool) or value not in (0, 1):
                     self.fail(f"{name} option '{flag}' must be true or false (1 or 0)", metadata)
         for option in SPECS[name].callbacks:
-            if option in bound.values and type(bound.values[option]) not in CALLABLE_TYPES:
+            if option in bound.values and runtime_kind(bound.values[option]) != "callable":
                 self.fail(f"{name} option '{option}' must be callable", metadata)
         return getattr(self, "do_" + name)(bound, metadata)
 
@@ -120,7 +121,7 @@ class BuiltinLibrary:
             end=ending,
             flush=bool(options.get("flush", 0)),
         )
-        return 0
+        return None
 
     def do_len(self, bound, metadata):
         value = bound.values["input"]
@@ -429,7 +430,7 @@ class BuiltinLibrary:
         mapping = self.mapping("get", bound.values["input"], metadata)
         key = bound.values["key"]
         try:
-            return mapping.get(key, bound.values.get("default", 0))
+            return mapping.get(key, bound.values.get("default"))
         except TypeError:
             self.fail(f"get key must be hashable (got {type_name(key)})", metadata)
 
@@ -479,7 +480,7 @@ class BuiltinLibrary:
                 "assertion failed" + (": " + message if "message" in bound.values else ""),
                 metadata,
             )
-        return 0
+        return None
 
     def group(self, name, bound, metadata):
         values = self.iterable(name, bound.values["input"], metadata)

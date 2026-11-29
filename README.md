@@ -19,14 +19,15 @@ This repository contains the language's from-scratch reference implementation, e
 5. [Getting Started](#getting-started)
 6. [Running Bang Code](#running-bang-code)
 7. [Examples!](#examples)
-8. [Edits](#edits)
-9. [Stabilized Behavior](#stabilized-behavior)
-10. [Function Arguments](#function-arguments)
-11. [Running the Test-Suite](#running-the-test-suite)
-12. [Extending the Language](#extending-the-language)
-13. [Project Roadmap](#project-roadmap)
-14. [Contributing](#contributing)
-15. [License](#license)
+8. [None and Error Values](#none-and-error-values)
+9. [Edits](#edits)
+10. [Stabilized Behavior](#stabilized-behavior)
+11. [Function Arguments](#function-arguments)
+12. [Running the Test-Suite](#running-the-test-suite)
+13. [Extending the Language](#extending-the-language)
+14. [Project Roadmap](#project-roadmap)
+15. [Contributing](#contributing)
+16. [License](#license)
 
 ---
 
@@ -513,10 +514,10 @@ returns 2. Whole-text reads preserve line endings; line mode recognizes LF, CRLF
 and CR, retains blank lines, and discards a final line-ending-only empty element.
 An empty file produces an empty line array.
 
-`str` shares the print/interpolation formatter, including numeric boolean/none
+`str` shares the print/interpolation formatter, including numeric booleans and distinct `none`/error
 output and cycle handling. `float` accepts decimal and exponent notation, rejects
 underscores/non-ASCII digits/non-finite results, and limits strings to 4,300
-digits. `assert` returns zero when successful. Its message and `get`'s default
+digits. `assert` returns `none` when successful. Its message and `get`'s default
 are ordinary eagerly evaluated arguments, even when unused.
 
 ```bang
@@ -658,7 +659,7 @@ print{values}                       # [9]
 successfully applied. It requires the predecessor's writes to be present.
 
 Applying validates all recorded reads and writes before committing. A stale
-edit returns `ok=0`, `receipt=0`, and conflict records without changing its
+edit returns `ok=0`, `receipt=none`, and conflict records without changing its
 targets. Even changing a tracked value away and back invalidates the old edit.
 `undo{receipt}` checks that reversal is still valid; its successful receipt can
 itself be undone to redo. Keep the receipt from the latest operation.
@@ -683,7 +684,7 @@ fields, limits, and scope rules.
 
 A few rules are useful to know up front:
 
-* Booleans participate numerically: `true == 1`, `false == 0`, and `none == 0`. Every boolean prints as `1` or `0`, including predicates, nested data, and interpolation. `none` prints as `0`.
+* Booleans participate numerically: `true == 1` and `false == 0`. Every boolean prints as `1` or `0`, including predicates, nested data, and interpolation. `none` is a separate absence value and prints as `none`.
 * Array multiplication by an integer repeats each element; multiplication by a singleton array broadcasts an element-wise operation.
 * Captured assignments persist across function calls. Arrays and records retain their normal reference behavior when passed to functions.
 * Source files use UTF-8. The checker uses the facts it can establish; dynamic values remain subject to runtime checks.

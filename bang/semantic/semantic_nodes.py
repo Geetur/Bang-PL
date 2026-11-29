@@ -24,7 +24,13 @@ class SliceType:
 
 @dataclass(slots=True)
 class NoneType:
-    value: None
+    value: None = None
+
+
+@dataclass(slots=True)
+class ErrorType:
+    value: None = None
+    constructor: bool = False
 
 
 @dataclass(slots=True)
@@ -102,6 +108,7 @@ DYNAMIC_TYPE_CLASS = DynamicType
 FUNCTION_TYPE_CLASS = FunctionType
 INSTANCE_TYPE_CLASS = InstanceType
 NONE_TYPE_CLASS = NoneType
+ERROR_TYPE_CLASS = ErrorType
 NUMBER_TYPE_CLASS = NumberType
 SET_TYPE_CLASS = SetType
 FROZEN_SET_TYPE_CLASS = FrozenSetType

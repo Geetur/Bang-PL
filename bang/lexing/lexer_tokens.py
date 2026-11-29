@@ -72,6 +72,7 @@ class TokenType(IntEnum):
     T_COLON = 50  # slice separator
     T_FSTRING = 51  # interpolated string
     T_EDIT = 52  # staged edit block
+    T_ERROR = 53  # error value / constructor
 
 
 T_PLUS_ENUM_VAL = TokenType.T_PLUS.value  # +
@@ -141,6 +142,7 @@ T_DATA_ENUM_VAL = TokenType.T_DATA.value  # data
 T_COLON_ENUM_VAL = TokenType.T_COLON.value
 T_FSTRING_ENUM_VAL = TokenType.T_FSTRING.value
 T_EDIT_ENUM_VAL = TokenType.T_EDIT.value
+T_ERROR_ENUM_VAL = TokenType.T_ERROR.value
 
 
 @dataclass(slots=True)
@@ -229,4 +231,5 @@ KEYWORDS = {
     "fn": T_FN_ENUM_VAL,
     "data": T_DATA_ENUM_VAL,
     "edit": T_EDIT_ENUM_VAL,
+    "error": T_ERROR_ENUM_VAL,
 }

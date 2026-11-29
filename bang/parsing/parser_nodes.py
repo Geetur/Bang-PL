@@ -68,6 +68,12 @@ class NoneLiteralNode:
 
 
 @dataclass(slots=True)
+class ErrorLiteralNode:
+    value: Any
+    meta_data: Lexeme
+
+
+@dataclass(slots=True)
 class ExpressionNode:
     root_expr: Any
     meta_data: Lexeme | None = None
@@ -364,6 +370,7 @@ INDEX_NODE_CLASS = IndexNode
 INTEGER_LITERAL_NODE_CLASS = IntegerLiteralNode
 INTERPOLATED_STRING_NODE_CLASS = InterpolatedStringNode
 NONE_LITERAL_NODE_CLASS = NoneLiteralNode
+ERROR_LITERAL_NODE_CLASS = ErrorLiteralNode
 RETURN_NODE_CLASS = ReturnNode
 STRING_LITERAL_NODE_CLASS = StringLiteralNode
 SLICE_NODE_CLASS = SliceNode

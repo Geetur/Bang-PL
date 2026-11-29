@@ -62,10 +62,10 @@ class RegressionTests(unittest.TestCase):
             ('items', 'dict{"a",1}', '', "[['a', 1]]\n"),
             ('get', 'dict{"a",1}', ',key="b",default=9', '9\n'),
             ('array', '"ab"', '', "['a', 'b']\n"),
-            ('str', '[1,true,none]', '', '[1, 1, 0]\n'),
+            ('str', '[1,true,none]', '', '[1, 1, none]\n'),
             ('float', '"1.25"', '', '1.25\n'),
             ('join', '["a","b"]', ',sep="-"', 'a-b\n'),
-            ('assert', 'true', ',message="unused"', '0\n'),
+            ('assert', 'true', ',message="unused"', 'none\n'),
             ('counts', '[1,-1,2]', ',key=fn {x} return x*x', '{1: 2, 4: 1}\n'),
             ('group_by', '["a","bb","c"]', ',key=len', "{1: ['a', 'c'], 2: ['bb']}\n"),
         )
@@ -116,8 +116,8 @@ class RegressionTests(unittest.TestCase):
             'print{groups,rows}; '
             'print{counts{[]},group_by{[],key=fn {a,b} return a}}; '
             'key=set{[1],frozen=true}; print{get{dict{key,"yes"},key=key}}',
-            '0 1 [9] 0\n'
-            "{'a': 3, 'b': 1, 'c': 1} {1: 2, 0: 2}\n"
+            '0 1 [9] none\n'
+            "{'a': 3, 'b': 1, 'c': 1} {1: 2, 0: 1, none: 1}\n"
             "{2: [['A', 2], ['Max', 2]], 1: [['Lin', 1]]} "
             "[['A', 2], ['Lin', 1], ['Max', 2]]\n{} {}\nyes\n",
         )
@@ -126,10 +126,10 @@ class RegressionTests(unittest.TestCase):
         self.assert_output(
             'data Box [value]; box=Box{}; box.value=box; '
             'print{str{box},str{len},str{[true,none,1==1]}}; '
-            'print{float{true},float{none},float{" .5 "},float{"5."},float{"-1e2"}}; '
+            'print{float{true},float{false},float{" .5 "},float{"5."},float{"-1e2"}}; '
             'print{map{["1.25","-2"],transform=float},'
             'join{map{[1,2,3],transform=str},sep=","},join{"ab",sep="-"},join{[]}}',
-            'Box{value=Box{...}} <builtin len> [1, 0, 1]\n'
+            'Box{value=Box{...}} <builtin len> [1, none, 1]\n'
             '1.0 0.0 0.5 5.0 -100.0\n[1.25, -2.0] 1,2,3 a-b \n',
         )
         for text in ('', 'nan', 'inf', '-Infinity', '1e9999', '1_000', '１２', '1.2.3'):
@@ -139,7 +139,7 @@ class RegressionTests(unittest.TestCase):
     def test_assert_messages_are_eager_and_failures_have_source_locations(self):
         self.assert_output(
             'n=0; fn message args; n+=1; return "unused"; end; '
-            'print{assert{true,message=message{}},n}', '0 1\n',
+            'print{assert{true,message=message{}},n}', 'none 1\n',
         )
         error = self.assert_diagnostic(
             'x=1\nassert{x>2,message="expected a larger value"}', EvaluatorError,
@@ -778,7 +778,7 @@ class RegressionTests(unittest.TestCase):
              '[4, 5, 6] [4, 5, 9]\n'),
             ('x=8; fn f {x=2}; x+=1; return x; end; print{f{},x}', '3 8\n'),
             ('n=0; fn tick args; n+=1; return n; end; fn f {x=tick{}}; return x; end; '
-             'print{f{0},f{false},f{none},n,f{},n}', '0 0 0 0 1 1\n'),
+             'print{f{0},f{false},f{none},n,f{},n}', '0 0 none 0 1 1\n'),
             ('fn f items {count=len{items},state=[0]}; state[0]+=1; '
              'return [items,count,state[0]]; end; print{f{1,2},f{3,count=0}}',
              '[[1, 2], 2, 1] [[3], 0, 1]\n'),
@@ -1040,7 +1040,7 @@ class RegressionTests(unittest.TestCase):
             ('values=[0,1,2,3,4,5]; print{values[1:5],values[::-1],values[::2]}',
              '[1, 2, 3, 4] [5, 4, 3, 2, 1, 0] [0, 2, 4]\n'),
             ('a=[0,1,2,3]; print{a[-3:-1],a[-99:99],a[99:],a[3:1],'
-             'a[:-1:-1],a[3:0:-2],a[::true],a[none:2],[][::2]}',
+             'a[:-1:-1],a[3:0:-2],a[::true],a[0:2],[][::2]}',
              '[1, 2] [0, 1, 2, 3] [] [] [] [3, 1] [0, 1, 2, 3] [0, 1] []\n'),
             ('print{"abcdef"[1:5:2],"café🙂"[::-1],""[:],[[1,2],[3,4]][1:][0][::-1]}',
              'bd 🙂éfac  [4, 3]\n'),
@@ -1112,7 +1112,7 @@ class RegressionTests(unittest.TestCase):
             ('values=[1,2,3,4]; print{f"{sum{values[1::2]}}:{len{"ab"}}"}', '6:2\n'),
             ('x=4; print{f"outer {f"inner {x}"}"}', 'outer inner 4\n'),
             ('print{f"{(fn {x} return x*x){3}} {dict{"a",1}} {1<2} {none}"}',
-             "9 {'a': 1} 1 0\n"),
+             "9 {'a': 1} 1 none\n"),
             (r'print{"a\nb",f"say \"hi\"\\{2}","\\q"}', 'a\nb say "hi"\\2 \\q\n'),
             ('fn label {x,text=f"value={x}"} return text; print{label{3},label{4,"custom"}}',
              'value=3 custom\n'),
@@ -1230,7 +1230,7 @@ class RegressionTests(unittest.TestCase):
              "Person{name='Ada', score=42}|[Person{name='Ada', score=42}]|<builtin len>\n"),
             ('data Empty []; print{Empty,Empty{},[],dict{},set{},"raw",["quoted"],'
              'true,false,none,1<2}',
-             "<data Empty []> Empty{} [] {} set() raw ['quoted'] 1 0 0 1\n"),
+             "<data Empty []> Empty{} [] {} set() raw ['quoted'] 1 0 none 1\n"),
             ('fn f args return 0; print{dict{f,len},set{[f]},[fn {} return 0]}',
              '{<fn f>: <builtin len>} {<fn f>} [<anonymous fn at line 1>]\n'),
             ('data Box [x]; b=Box{1}; fn change args; b.x=9; return 0; end; '
@@ -1489,20 +1489,20 @@ class RegressionTests(unittest.TestCase):
             'print{true,false,none,1==1,1==2,!0,!1}; '
             'print{[true,1==1,false,1==2,none],Box{1<2},dict{1==1,"yes"},set{[1==1]}}; '
             'print{f"{true}|{false}|{none}|{1==1}|{1==2}|{[1<2]}"}; print{"True False"}',
-            '1 0 0 1 0 1 0\n'
-            "[1, 1, 0, 0, 0] Box{value=1} {1: 'yes'} {1}\n"
-            '1|0|0|1|0|[1]\nTrue False\n',
+            '1 0 none 1 0 1 0\n'
+            "[1, 1, 0, 0, none] Box{value=1} {1: 'yes'} {1}\n"
+            '1|0|none|1|0|[1]\nTrue False\n',
         )
 
     def test_int_converts_numbers_and_checked_decimal_strings(self):
         self.assert_output(
             'print{int{"42"},int{" -42 "},int{"+7"},int{3.9},int{-3.9},'
-            'int{true},int{false},int{none},int{1==1},int{"0003"}}; '
+            'int{true},int{false},int{1==1},int{"0003"}}; '
             'convert=int; print{convert{"5"}+1}',
-            '42 -42 7 3 -3 1 0 0 1 3\n6\n',
+            '42 -42 7 3 -3 1 0 1 3\n6\n',
         )
         for code in (
-            'int{}', 'int{1,2}', 'int{[]}', 'int{""}', 'int{"+"}',
+            'int{}', 'int{none}', 'int{1,2}', 'int{[]}', 'int{""}', 'int{"+"}',
             'int{"3.5"}', 'int{"0x10"}', 'int{"1_000"}', 'int{"１２"}',
             'int{"' + '1' * 4301 + '"}',
         ):
@@ -1538,7 +1538,7 @@ class RegressionTests(unittest.TestCase):
              '[1, 4, 9, 16] [3, 4] 10 [10, 20]\n'),
             ('fn fold {a,b} return a*10+b; '
              'print{reduce{fold,[1,2,3]},reduce{fold,[1,2,3],0},'
-             'reduce{fold,[],0},reduce{fold,[],none},reduce{fold,[9]}}', '123 123 0 0 9\n'),
+             'reduce{fold,[],0},reduce{fold,[],none},reduce{fold,[9]}}', '123 123 0 none 9\n'),
             ('fn pair {a,b} return a+b; fn identity {x} return x; '
              'print{map{pair,[]},filter{pair,[]},reduce{pair,[],[]},'
              'filter{identity,[0,1,none,2]},map{len,["a","abc"]}}',
@@ -1686,7 +1686,7 @@ class RegressionTests(unittest.TestCase):
         )
         self.assert_output(
             'print{filter{[4,5,6],predicate=fn {x,i} return i!=1,indexed=true},'
-            'reduce{input=[],combine=fn {a,b} return a+b,initial=none}}', '[4, 6] 0\n',
+            'reduce{input=[],combine=fn {a,b} return a+b,initial=none}}', '[4, 6] none\n',
         )
 
     def test_frozen_sets_are_hashable_printable_and_closed_under_set_operations(self):
@@ -1733,7 +1733,7 @@ class RegressionTests(unittest.TestCase):
             'print{range{start=5,stop=1,step=-2,inclusive=true},range{[1,5],step=2}}; '
             'print{sum{[],initial=""},min{[],default=none},set{},set{frozen=true}}',
             "{'a': 1, 'b': 2} {'a': 1, 'b': 2} {'a': 1, 'b': 2} {'a': 2}\n"
-            '255 5 35 -16\n[5, 3, 1] [1, 3]\n 0 set() frozen{}\n',
+            '255 5 35 -16\n[5, 3, 1] [1, 3]\n none set() frozen{}\n',
         )
         self.assert_output(
             'print{sum{"abc"},sum{["a","b"],initial="!"},'
@@ -1823,7 +1823,7 @@ class IORuntimeTests(unittest.TestCase):
         )
         self.assertEqual(evaluator.scope_stack[0]["first"], "first")
         self.assertEqual(evaluator.scope_stack[0]["rest"], "second\nthird\n")
-        self.assertEqual(evaluator.scope_stack[0]["eof"], 0)
+        self.assertIsNone(evaluator.scope_stack[0]["eof"])
 
     def test_input_eof_option_allows_streaming_without_losing_blank_lines(self):
         evaluator, _ = self.run_code(
@@ -2409,7 +2409,7 @@ class EditTests(unittest.TestCase):
     def test_equal_numeric_mapping_keys_share_one_location(self):
         _, v = self.evaluate(
             'd=dict{false,1}; a=edit d; d[0]=3; end; '
-            'b=edit d; d[none]=4; end; issues=conflicts{a,b}; r=apply{a}'
+            'b=edit d; d[false]=4; end; issues=conflicts{a,b}; r=apply{a}'
         )
         self.assertTrue(v['issues'])
         self.assertTrue(v['r'])
@@ -2629,7 +2629,7 @@ class EditTests(unittest.TestCase):
             'compose{good,bad},inverse{bad},bad+later,compose{bad,later}]; '
             'next=edit bad; a[0]=77; end; plans[:]=plans+[next]; '
             'for plan plans; assert{plan.error==bad.error}; '
-            'r=apply{plan}; assert{!r.ok && r.receipt==0 && r.error==bad.error}; end; '
+            'r=apply{plan}; assert{!r.ok && r.receipt==none && r.error==bad.error}; end; '
             'acc=bad; acc+=edit a; a[0]=10; end'
         )
         self.assert_failed(evaluator, 'division by zero', name='bad')
@@ -2640,7 +2640,7 @@ class EditTests(unittest.TestCase):
     def test_failure_and_empty_success_have_distinct_status(self):
         evaluator, v = self.evaluate(
             'a=[0]; good=edit a; end; bad=edit a; 1/0; end; '
-            'assert{good && good.ok && good.error==0}; assert{!bad && !bad.ok}; '
+            'assert{good && good.ok && good.error==none}; assert{!bad && !bad.ok}; '
             'assert{len{good}==0 && len{bad}==0}; r=apply{bad}; '
             'same=r.error==bad.error; view=preview{bad}; rows=changes{bad}; '
             'issues=conflicts{good,bad}; issues[0].message="changed"; '
@@ -2766,6 +2766,210 @@ class EditTests(unittest.TestCase):
                 self.assertTrue(v['restored'])
                 self.assertEqual(v['result'], expected)
                 self.assertEqual(v['a'], start)
+
+
+class DistinctValueTests(unittest.TestCase):
+    def evaluate(self, code, *, analyze=True):
+        evaluator = compile_program(code, analyze=analyze)
+        evaluator.eval_program()
+        self.assertEqual((len(evaluator.scope_stack), evaluator.func_depth, evaluator.loop_depth),
+                         (1, 0, 0))
+        self.assertIsNone(evaluator._edit_context)
+        return evaluator.scope_stack[0]
+
+    def test_none_and_error_equality_matrix(self):
+        for analyze in (True, False):
+            with self.subTest(analyze=analyze):
+                v = self.evaluate(
+                    'values=[none,error,error{"A"},error{"B"},0,1,false,true,""]; '
+                    'matrix=[]; for a values; row=[]; for b values; row+=[a==b]; end; '
+                    'matrix+=[row]; end; unequal=none!=0 && none!=false && none!=error',
+                    analyze=analyze,
+                )
+                groups = [0, 1, 1, 1, 2, 3, 2, 3, 4]
+                self.assertEqual(v['matrix'], [[a == b for b in groups] for a in groups])
+                self.assertTrue(v['unequal'])
+
+    def test_no_value_results_are_none_and_numeric_zero_survives(self):
+        v = self.evaluate(
+            'fn nothing {}; end; data Box [value]; box=Box{}; '
+            'a=nothing{}; b=box.value; c=get{dict{},"missing"}; d=assert{true}; '
+            'e=print{"",end=""}; zero=0; length=len{[]}; total=sum{[]}; '
+            'minimum=min{[],default=none}; maximum=max{[],default=none}'
+        )
+        for name in ('a', 'b', 'c', 'd', 'e', 'minimum', 'maximum'):
+            self.assertIsNone(v[name], name)
+        for name in ('zero', 'length', 'total'):
+            self.assertIs(type(v[name]), int)
+            self.assertEqual(v[name], 0)
+
+    def test_none_is_a_supplied_argument_not_an_omitted_argument(self):
+        v = self.evaluate(
+            'n=0; fn fallback {}; n+=1; return 7; end; '
+            'fn choose {value=fallback{}} return value; '
+            'a=choose{none}; b=choose{value=none}; before=n; c=choose{}; '
+            'fn required {value} return value; d=required{none}; '
+            'found=get{dict{"key",none},"key",default=8}; '
+            'initial=reduce{[],fn {a,b} return a+b,initial=none}'
+        )
+        for name in ('a', 'b', 'd', 'found', 'initial'):
+            self.assertIsNone(v[name], name)
+        self.assertEqual((v['before'], v['n'], v['c']), (0, 1, 7))
+
+    def test_none_rejects_numeric_operations_indexes_bounds_and_flags(self):
+        for expression in (
+            'none+1', '1-none', 'none*2', 'none/2', '-none', '+none',
+            '[1][none]', '"x"[none]', '[1][none:]', '[1][:none]', '[1][::none]',
+            'range{none}', 'enumerate{[],start=none}', 'int{none}', 'float{none}',
+            'sort{[],reverse=none}',
+        ):
+            for analyze in (True, False):
+                with self.subTest(expression=expression, analyze=analyze):
+                    with self.assertRaises((SemanticError, EvaluatorError)):
+                        self.evaluate(expression, analyze=analyze)
+
+    def test_none_is_falsy_and_error_values_survive_fallbacks(self):
+        v = self.evaluate(
+            'n=0; fn mark {}; n+=1; return 7; end; '
+            'a=none && mark{}; b=none || mark{}; failure=error{"keep"}; '
+            'c=failure || mark{}; absent=!none; if none; n=99; end'
+        )
+        self.assertIsNone(v['a'])
+        self.assertEqual((v['n'], v['b'], v['absent']), (1, 7, True))
+        self.assertIs(v['c'], v['failure'])
+
+    def test_users_can_construct_return_and_compare_errors(self):
+        v = self.evaluate(
+            'fn check {value}; if value<0; return error{message="negative"}; end; '
+            'if value==0; return none; end; return value; end; '
+            'a=check{-1}; b=check{0}; c=check{2}; selected=""; '
+            'if a==error; selected=a.message; end; '
+            'different=error{"different"}; same=a==different; '
+            'k=a.kind; line=a.line; generic=error.message; empty=error{}'
+        )
+        self.assertEqual(v['selected'], 'negative')
+        self.assertIsNone(v['b'])
+        self.assertEqual(v['c'], 2)
+        self.assertTrue(v['same'])
+        self.assertIsNot(v['a'], v['different'])
+        self.assertEqual(v['different'].message, 'different')
+        self.assertEqual((v['k'], v['generic'], v['empty'].message), ('user', '', ''))
+        self.assertGreater(v['line'], 0)
+
+    def test_error_constructor_aliases_and_callbacks_use_normal_binding(self):
+        v = self.evaluate(
+            'factory=error; a=factory{"A"}; b=factory{message="B"}; '
+            'values=map{["C","D"],factory}; '
+            'data Result [value,error,edit]; result=Result{none,a,none}; '
+            'message=result.error.message; missing=result.value; untouched=result.edit'
+        )
+        self.assertEqual([v['a'].message, v['b'].message], ['A', 'B'])
+        self.assertEqual([item.message for item in v['values']], ['C', 'D'])
+        self.assertEqual(v['message'], 'A')
+        self.assertIsNone(v['missing'])
+        self.assertIsNone(v['untouched'])
+
+    def test_invalid_error_construction_has_bang_diagnostics(self):
+        for expression in ('error{none}', 'error{1}', 'error{"a","b"}',
+                           'error{unknown="x"}', 'error{"a",message="b"}',
+                           '(error{"data"}){"not a constructor"}'):
+            for analyze in (True, False):
+                with self.subTest(expression=expression, analyze=analyze):
+                    with self.assertRaises((SemanticError, EvaluatorError)):
+                        self.evaluate(expression, analyze=analyze)
+
+    def test_errors_are_immutable_values_and_construction_does_not_throw(self):
+        v = self.evaluate(
+            'a=[none]; failure=error{"locked"}; proposal=edit a; '
+            'a[0]=failure; end; r=apply{proposal}; '
+            'attempt=edit a; failure.message="overwritten"; end'
+        )
+        self.assertTrue(v['proposal'])
+        self.assertTrue(v['r'])
+        self.assertIs(v['a'][0], v['failure'])
+        self.assertEqual(v['failure'].message, 'locked')
+        self.assertFalse(v['attempt'])
+        self.assertIn('read-only', v['attempt'].error.message)
+
+    def test_error_equality_is_consistent_inside_collections_and_hash_keys(self):
+        v = self.evaluate(
+            'a=error{"A"}; b=error{"B"}; '
+            'arrays=[a,none]==[b,none]; membership=error in [a]; '
+            'unique=set{[a,b,error,none,0,false]}; '
+            'd=dict{a,1,b,2,none,3,0,4}; by_error=d[error]; by_none=d[none]; '
+            'by_zero=d[false]; key_message=items{d}[0,0].message; '
+            'counts_map=counts{[a,b,error,none,0,false]}; '
+            'error_count=counts_map[error]; none_count=counts_map[none]; '
+            'zero_count=counts_map[0]; '
+            'folded=len{dict{set{[none,0]}}}'
+        )
+        self.assertTrue(v['arrays'])
+        self.assertTrue(v['membership'])
+        self.assertEqual((len(v['unique']), len(v['d'])), (3, 3))
+        self.assertEqual((v['by_error'], v['by_none'], v['by_zero']), (2, 3, 4))
+        self.assertEqual(v['key_message'], 'A')
+        self.assertEqual((v['error_count'], v['none_count'], v['zero_count']), (3, 1, 2))
+        self.assertEqual(v['folded'], 1)
+        with self.assertRaises(EvaluatorError):
+            self.evaluate('dict{error{"A"},1,error{"B"},2,strict=true}')
+
+    def test_none_and_zero_keys_can_merge_as_independent_existing_locations(self):
+        v = self.evaluate(
+            'd=dict{none,0,0,0}; first=edit d; d[none]=1; end; '
+            'second=edit d; d[0]=2; end; issues=conflicts{first,second}; '
+            'r=apply{first+second}; before=first.before; after=first.after; '
+            'rows=changes{first}'
+        )
+        self.assertEqual(v['issues'], [])
+        self.assertTrue(v['r'])
+        self.assertEqual(v['d'], {None: 1, 0: 2})
+        self.assertEqual(v['before'], {None: 0, 0: 0})
+        self.assertEqual(v['after'], {None: 1, 0: 0})
+        self.assertEqual(v['rows'][0].fields['key'], 'none')
+
+    def test_edits_can_replace_none_with_error_and_undo_it(self):
+        v = self.evaluate(
+            'value=none; proposal=edit value; value=error{"payload"}; end; '
+            'r=apply{proposal}; message=value.message; '
+            'valid=proposal.error==none && r.error==none; u=undo{r.receipt}; '
+            'failed=edit value; 1/0; end; rejected=apply{failed}; '
+            'checks=failed.error==error && rejected.error==error && rejected.receipt==none'
+        )
+        self.assertIsNone(v['value'])
+        self.assertEqual(v['message'], 'payload')
+        self.assertTrue(v['u'])
+        self.assertTrue(v['valid'])
+        self.assertTrue(v['checks'])
+        self.assertIs(v['rejected'].error, v['failed'].error)
+
+    def test_equal_error_status_does_not_allow_overwriting_plan_diagnostics(self):
+        v = self.evaluate(
+            'a=[0]; first=edit a; assert{false,message="first"}; end; '
+            'second=edit a; assert{false,message="second"}; end; '
+            'same_status=first.error==second.error; different_plans=first!=second; '
+            'combined=first+second; successor=edit combined; a[0]=9; end'
+        )
+        self.assertTrue(v['same_status'])
+        self.assertTrue(v['different_plans'])
+        self.assertIs(v['combined'].error, v['first'].error)
+        self.assertIs(v['successor'].error, v['first'].error)
+        self.assertIn('first', v['successor'].error.message)
+        self.assertEqual(v['a'], [0])
+
+    def test_none_and_errors_print_in_bang_form(self):
+        output = io.StringIO()
+        with contextlib.redirect_stdout(output):
+            self.evaluate('print{none,error,error{"message"},[none,error],f"{none}|{error.message}"}')
+        self.assertEqual(output.getvalue(), "none error error{'message'} [none, error] none|\n")
+
+    def test_error_is_a_reserved_literal_and_retains_its_lexer_location(self):
+        evaluator = compile_program('result=error{message="x"}; text=result.message', analyze=False)
+        token = evaluator.roots[0].right_hand.root_expr.name.meta_data
+        self.assertEqual((token.value, token.line, token.column_start), ('error', 1, 8))
+        for code in ('error=1', 'none=1'):
+            with self.subTest(code=code), self.assertRaises(Exception) as failure:
+                compile_program(code)
+            self.assertEqual(type(failure.exception).__name__, 'ParserError')
 
 
 if __name__ == "__main__":

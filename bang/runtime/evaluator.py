@@ -87,6 +87,7 @@ from bang.parsing.parser_nodes import (
     CONTINUE_NODE_CLASS,
     DATA_CLASS_NODE_CLASS,
     EDIT_NODE_CLASS,
+    ERROR_LITERAL_NODE_CLASS,
     EXPRESSION_NODE_CLASS,
     FIELD_ACCESS_NODE_CLASS,
     FLOAT_LITERAL_NODE_CLASS,
@@ -106,6 +107,7 @@ from bang.parsing.parser_nodes import (
 )
 from bang.runtime.builtins import build_builtins, runtime_kind
 from bang.runtime.evaluator_nodes import (
+    ERROR_VALUE,
     EDIT_ABSENT,
     EDIT_SHAPE,
     EDIT_WHOLE,
@@ -343,10 +345,10 @@ class Evaluator:
         INTEGER_LITERAL_NODE_CLASS: int,
         FLOAT_LITERAL_NODE_CLASS: float,
         STRING_LITERAL_NODE_CLASS: str,
-        # we will be converting booleans to
-        # zeroes and ones respectivley and none to zero
+        # Preserve numeric booleans while keeping absence a distinct value.
         BOOLEAN_LITERAL_NODE_CLASS: int,
-        NONE_LITERAL_NODE_CLASS: lambda _: 0,
+        NONE_LITERAL_NODE_CLASS: lambda _: None,
+        ERROR_LITERAL_NODE_CLASS: lambda _: ERROR_VALUE,
     }
 
     ARITH_OPS = {
@@ -711,8 +713,7 @@ class Evaluator:
                 metadata,
             )
         if type(base) is RuntimeEditResult:
-            values = {"ok": int(base.ok), "receipt": base.receipt or 0,
-                      "error": base.error if base.error is not None else 0}
+            values = {"ok": int(base.ok), "receipt": base.receipt, "error": base.error}
             if name == "conflicts":
                 return base.conflict_values()
             if name in values:
@@ -875,6 +876,7 @@ class Evaluator:
         tasks = [("eval", root)]
         values = []
         raw_types = (
+            type(None),
             int,
             bool,
             str,
@@ -992,7 +994,7 @@ class Evaluator:
                     parts,
                     strict=True,
                 ):
-                    if value is not None and not isinstance(value, int):
+                    if expression is not None and not isinstance(value, int):
                         self._error(
                             f"slice {role} must be an integer (got {type_name(value)})",
                             expression_location(expression, node.meta_data),
@@ -1051,6 +1053,21 @@ class Evaluator:
         return values.pop()
 
     def _invoke_steps(self, callee, args, metadata, keyword_names=()):
+        if callee is ERROR_VALUE:
+            try:
+                supplied = bind_arguments((("message", True),), args, keyword_names)
+            except ValueError as failure:
+                self._error(str(failure), metadata)
+            message = supplied.get("message", "")
+            if type(message) is not str:
+                self._error("error message must be a string", metadata)
+            lines = self.file.removesuffix("\0").splitlines()
+            source = lines[metadata.line - 1] if 0 < metadata.line <= len(lines) else ""
+            return RuntimeEditError(
+                "user", message, metadata.line, metadata.column_start, metadata.column_end,
+                source, render_error("Error", self.file, message, metadata.line,
+                                     metadata.column_start, metadata.column_end),
+            )
         if type(callee) is self.RUN_TIME_FUNCTION:
             return (yield self._call_steps(callee, args, metadata, keyword_names))
         if type(callee) is RUN_TIME_BUILTIN and callee in self.built_in_function_objects:
@@ -1070,7 +1087,7 @@ class Evaluator:
                 result = self._checked_real_result(result)
             except (TypeError, ValueError, ArithmeticError, RecursionError) as error:
                 self._error(f"invalid {callee.name} operation: {error}", metadata)
-            return 0 if result is None else result
+            return result
         if keyword_names:
             raise EvaluatorError(
                 self.file,
@@ -1090,7 +1107,7 @@ class Evaluator:
                     metadata.column_end,
                 )
             fields = {
-                name: args[index] if index < len(args) else 0
+                name: args[index] if index < len(args) else None
                 for index, name in enumerate(callee.fields)
             }
             return self.RUN_TIME_INSTANCE(of=callee, fields=fields)
@@ -1119,8 +1136,10 @@ class Evaluator:
         try:
             if type(left) is RuntimeEditError or type(right) is RuntimeEditError:
                 if root.op in (self.T_EQ_ENUM_VAL, self.T_NEQ_ENUM_VAL):
-                    return left is right if root.op == self.T_EQ_ENUM_VAL else left is not right
-                self._error(operator_message(root.op, left, right), root.meta_data)
+                    same = type(left) is RuntimeEditError and type(right) is RuntimeEditError
+                    return same if root.op == self.T_EQ_ENUM_VAL else not same
+                if root.op != self.T_IN_ENUM_VAL:
+                    self._error(operator_message(root.op, left, right), root.meta_data)
             if type(left) is RuntimeEdit or type(right) is RuntimeEdit:
                 return self._edit_operator(root, left, right)
             if self._edit_context is not None:
@@ -1618,7 +1637,7 @@ class Evaluator:
             self.scope_stack = saved_stack
             self.loop_depth = saved_loop_depth
             self.func_depth -= 1
-        return 0
+        return None
 
     # Public stage APIs drive the same resumable frames used for nested execution.
     def eval_program(self):

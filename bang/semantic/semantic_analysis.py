@@ -81,6 +81,7 @@ from bang.parsing.parser_nodes import (
     ELIF_NODE_CLASS,
     ELSE_NODE_CLASS,
     END_NODE_CLASS,
+    ERROR_LITERAL_NODE_CLASS,
     EXPRESSION_NODE_CLASS,
     FIELD_ACCESS_NODE_CLASS,
     FLOAT_LITERAL_NODE_CLASS,
@@ -105,6 +106,7 @@ from bang.semantic.semantic_nodes import (
     DATA_CLASS_TYPE_CLASS,
     DICT_TYPE_CLASS,
     DYNAMIC_TYPE_CLASS,
+    ERROR_TYPE_CLASS,
     FROZEN_SET_TYPE_CLASS,
     FUNCTION_TYPE_CLASS,
     INSTANCE_TYPE_CLASS,
@@ -154,6 +156,7 @@ class SemanticAnalysis:
     FUNCTION_TYPE_CLASS = FUNCTION_TYPE_CLASS
     INSTANCE_TYPE_CLASS = INSTANCE_TYPE_CLASS
     NONE_TYPE_CLASS = NONE_TYPE_CLASS
+    ERROR_TYPE_CLASS = ERROR_TYPE_CLASS
     NUMBER_TYPE_CLASS = NUMBER_TYPE_CLASS
     SET_TYPE_CLASS = SET_TYPE_CLASS
     FROZEN_SET_TYPE_CLASS = FROZEN_SET_TYPE_CLASS
@@ -266,6 +269,7 @@ class SemanticAnalysis:
         STRING_LITERAL_NODE_CLASS: STRING_TYPE_CLASS,
         BOOLEAN_LITERAL_NODE_CLASS: BOOL_TYPE_CLASS,
         NONE_LITERAL_NODE_CLASS: NONE_TYPE_CLASS,
+        ERROR_LITERAL_NODE_CLASS: ERROR_TYPE_CLASS,
     }
 
     ARITH_OPS = {
@@ -683,7 +687,7 @@ class SemanticAnalysis:
     def _infer_binary_type(self, root, left, right):
         dynamic = self.DYNAMIC_TYPE_CLASS
         lt, rt, op = type(left), type(right), root.op
-        numeric = (self.NUMBER_TYPE_CLASS, self.BOOL_TYPE_CLASS, self.NONE_TYPE_CLASS)
+        numeric = (self.NUMBER_TYPE_CLASS, self.BOOL_TYPE_CLASS)
         if dynamic in (lt, rt) or op in (self.T_AND_ENUM_VAL, self.T_OR_ENUM_VAL):
             return dynamic()
         set_types = (self.SET_TYPE_CLASS, self.FROZEN_SET_TYPE_CLASS)
@@ -756,7 +760,6 @@ class SemanticAnalysis:
         if type(index) not in (
             self.NUMBER_TYPE_CLASS,
             self.BOOL_TYPE_CLASS,
-            self.NONE_TYPE_CLASS,
             self.DYNAMIC_TYPE_CLASS,
         ):
             self._error(
@@ -775,6 +778,12 @@ class SemanticAnalysis:
     def _field_type(self, base, name, root):
         if type(base) is self.DYNAMIC_TYPE_CLASS:
             return self.DYNAMIC_TYPE_CLASS()
+        if type(base) is self.ERROR_TYPE_CLASS:
+            if name in ("line", "column", "end_column"):
+                return self.NUMBER_TYPE_CLASS(None)
+            if name in ("kind", "message", "source", "diagnostic"):
+                return self.STRING_TYPE_CLASS(None)
+            self._error("error has no field '" + name + "'", root)
         if type(base) is not self.INSTANCE_TYPE_CLASS or name not in base.fields:
             self._error(field_error_message(base, name), root)
         return base.fields[name]
@@ -950,6 +959,19 @@ class SemanticAnalysis:
     def _infer_call_type(self, root, callee, arguments):
         typ = type(callee)
         keywords = root.keyword_names
+        if typ is self.ERROR_TYPE_CLASS:
+            if not callee.constructor:
+                self._error("only the error literal constructs error values", root)
+            try:
+                supplied = bind_arguments((("message", True),), arguments, keywords)
+            except ValueError as failure:
+                self._error(str(failure), root)
+            message = supplied.get("message")
+            if message is not None and type(message) not in (
+                self.STRING_TYPE_CLASS, self.DYNAMIC_TYPE_CLASS
+            ):
+                self._error("error message must be a string", root)
+            return self.ERROR_TYPE_CLASS()
         if keywords and typ not in (self.DYNAMIC_TYPE_CLASS, self.FUNCTION_TYPE_CLASS, BuiltinType):
             self._error("named arguments require a function with declared parameters", root)
         if typ is self.FUNCTION_TYPE_CLASS:
@@ -971,7 +993,7 @@ class SemanticAnalysis:
                     root,
                 )
             fields = {
-                name: arguments[index] if index < len(arguments) else self.DYNAMIC_TYPE_CLASS()
+                name: arguments[index] if index < len(arguments) else self.NONE_TYPE_CLASS()
                 for index, name in enumerate(callee.fields)
             }
             return self.INSTANCE_TYPE_CLASS(of=callee, fields=fields)
@@ -1008,8 +1030,11 @@ class SemanticAnalysis:
                 elif typ is self.DYNAMIC_TYPE_CLASS:
                     values.append(node)
                 elif typ in self.LITERALS:
-                    value = 0 if typ is self.NONE_LITERAL_NODE_CLASS else node.value
-                    values.append(self.LITERALS[typ](value))
+                    if typ is ERROR_LITERAL_NODE_CLASS:
+                        values.append(self.ERROR_TYPE_CLASS(constructor=True))
+                    else:
+                        value = None if typ is self.NONE_LITERAL_NODE_CLASS else node.value
+                        values.append(self.LITERALS[typ](value))
                 elif typ is self.IDENTIFIER_NODE_CLASS:
                     value = self.search_for_var(node.value)
                     if not value:
@@ -1048,7 +1073,6 @@ class SemanticAnalysis:
                     if type(fact) not in (
                         self.NUMBER_TYPE_CLASS,
                         self.BOOL_TYPE_CLASS,
-                        self.NONE_TYPE_CLASS,
                         self.DYNAMIC_TYPE_CLASS,
                     ):
                         self._error(
@@ -1085,7 +1109,6 @@ class SemanticAnalysis:
                 elif type(operand) in (
                     self.NUMBER_TYPE_CLASS,
                     self.BOOL_TYPE_CLASS,
-                    self.NONE_TYPE_CLASS,
                 ):
                     value = self.NUMBER_TYPE_CLASS(None)
                 else:

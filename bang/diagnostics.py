@@ -63,7 +63,7 @@ _TYPE_NAMES = {
     "runtime_dataclass": "record constructor",
     "runtime_instance": "record",
     "RuntimeEdit": "edit",
-    "RuntimeEditError": "edit error",
+    "RuntimeEditError": "error",
     "RuntimeEditReceipt": "edit receipt",
     "RuntimeEditResult": "edit result",
     "NumberType": "number",
@@ -78,6 +78,7 @@ _TYPE_NAMES = {
     "DataClassType": "record constructor",
     "InstanceType": "record",
     "DynamicType": "value",
+    "ErrorType": "error",
     "SliceType": "slice",
     "slice": "slice",
 }

@@ -94,7 +94,7 @@ def format_value(value):
         elif typ in (int, float):
             output.append(str(current))
         elif current is None:
-            output.append("0")
+            output.append("none")
         elif typ is runtime_function:
             output.append(
                 f"<fn {current.name}>"
@@ -114,7 +114,10 @@ def format_value(value):
             if current.error is None and not quoted and current.writes:
                 tasks.append(("value", current.change_values(), True))
         elif typ is RuntimeEditError:
-            output.append(f"{current.message} (line {current.line}, column {current.column})")
+            if current is ERROR_VALUE:
+                output.append("error")
+            else:
+                output.append(f"error{{{current.message!r}}}")
         elif typ is RuntimeEditReceipt:
             output.append(f"<edit receipt: {len(current.transition.writes)} changes>")
         elif typ is RuntimeEditResult:
@@ -404,7 +407,7 @@ def edit_label(location):
         return "structure"
     if key[0] == "item":
         return f"[{key[1][1]}]"
-    return str(key[1])
+    return format_value(key[1])
 
 
 @dataclass(frozen=True, eq=False)
@@ -417,8 +420,19 @@ class RuntimeEditError:
     source: str
     diagnostic: str
 
+    def __eq__(self, other):
+        # Public equality is a failure-category check. Snapshot guards and
+        # sticky-edit identity checks deliberately retain identity semantics.
+        return type(other) is RuntimeEditError
+
+    def __hash__(self):
+        return hash(RuntimeEditError)
+
     def __deepcopy__(self, memo):
         return self
+
+
+ERROR_VALUE = RuntimeEditError("error", "", 0, 0, 0, "", "")
 
 
 @dataclass(frozen=True, eq=False)
@@ -475,7 +489,7 @@ class RuntimeEdit:
 
             def visible(value, resolve):
                 if value is EDIT_ABSENT:
-                    return 0
+                    return None
                 if key == EDIT_WHOLE:
                     if anchor.kind in ("mapping", "scope", "record"):
                         return {resolve(k): resolve(v) for k, v in value}
@@ -494,7 +508,7 @@ class RuntimeEdit:
         if name == "ok":
             return int(self.error is None)
         if name == "error":
-            return self.error if self.error is not None else 0
+            return self.error
         if name == "before":
             return self.error if self.error is not None else self.before.preview(self.roots)
         if name == "after":

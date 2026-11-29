@@ -59,6 +59,7 @@ IN          = "in"      # treated as an operator token by the lexer
 
 # Literals & identifiers
 NONE_LIT    = "none"
+ERROR_LIT   = "error"  # distinct error value; callable literal constructs messages
 BOOL_LIT    = "true" | "false"
 # Floats allowed as:  D* "." D+   |  D+ "." D*  (but not bare ".")
 # e.g. ".5", "5.", "5.0" are valid; "." alone is the DOT token.
@@ -156,7 +157,8 @@ DataClassStmt  ::= KW_DATA IDENT LBRACKET [ IdentList ] RBRACKET ;
 
 ExpressionStmt ::= Expression ;
 
-IdentList      ::= IDENT { COMMA IDENT } ;
+IdentList      ::= FieldName { COMMA FieldName } ;
+FieldName      ::= IDENT | KW_EDIT | ERROR_LIT ;
 
 # ---------------------------------------------------------------------
 # 4) Expressions
@@ -213,12 +215,12 @@ UnaryExpr      ::= ( NEGATE | PLUS | MINUS ) UnaryExpr
 #   - calls (curly):   f{args}
 PostfixExpr    ::= Primary { FieldSuffix | IndexSuffix | CallSuffix } ;
 
-FieldSuffix    ::= DOT ( IDENT | KW_EDIT ) ;  # contextual receipt.edit field
+FieldSuffix    ::= DOT ( IDENT | KW_EDIT | ERROR_LIT ) ;
 IndexSuffix    ::= LBRACKET ( IndexList | Slice ) RBRACKET ;
 IndexList      ::= Expression { COMMA Expression } [ COMMA ] ;
 Slice          ::= [ Expression ] COLON [ Expression ] [ COLON [ Expression ] ] ;
 # Comma selectors are sequential nested access. Slices cannot share a comma list.
-# An omitted bound differs from explicit none, whose numeric value is zero.
+# Explicit none is not an integer bound. Leave the bound out to omit it.
 CallSuffix     ::= LBRACE [ CallArgList ] RBRACE ;
 CallArgList    ::= CallArgument { COMMA CallArgument } [ COMMA ] ;
 CallArgument   ::= [ ArgumentLabel ASSIGN ] Expression ;
@@ -238,7 +240,10 @@ Primary        ::= AnonymousFunction
                  | LBRACKET [ ArgList ] RBRACKET     # Array literal
                  | LPAREN Expression RPAREN ;
 
-Literals       ::= INT_LIT | FLOAT_LIT | BOOL_LIT | NONE_LIT | STRING_LIT | FSTRING_LIT ;
+Literals       ::= INT_LIT | FLOAT_LIT | BOOL_LIT | NONE_LIT | ERROR_LIT
+                 | STRING_LIT | FSTRING_LIT ;
+# error{"message"} / error{message="message"} creates immutable error data.
+# All errors compare equal; none compares only with none and is not numeric.
 
 # ---------------------------------------------------------------------
 # 5) Precedence & associativity (from the parser)
