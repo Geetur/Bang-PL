@@ -115,8 +115,8 @@ def analyze(code: str, tmp_path):
         "x = 1\ny = true\nx /= y\n",
         "x = [1]\ny = [2]\n x += y\n",
         "x = [1]\ny = [2]\n x -= y\n",
-        "x = [1]\ny = [2]\nx *= y\n",
-        "x = [1]\ny = [2]\nx /= y\n",
+        
+        
         "a = [1]\nb = [2]\n a[0] += b[0]\n",
         "a = [1]\nb = [true]\n a[0] -= b[0]\n",
         "a = [1]\nb = [false]\n a[0] *= b[0]\n",
@@ -176,13 +176,13 @@ def analyze(code: str, tmp_path):
         "[hello, world] = [5, 2]\n [hello, world] *= [1, 2]\n",
         "[hello, world] = [5, 2]\n [hello, world] *= [true, false]\n",
         '[hello, world] = ["5", 2]\n [hello, world] *= ["1", 2]\n',
-        "[hello, world] = [[5], 2]\n [hello, world] *= [[1], 2]\n",
+        
         '[hello, world] = ["5", 2]\n [hello, world] *= [2, 2]\n',
         "[hello, world] = [[5], 2]\n [hello, world] *= [2, 2]\n",
         "[hello, world] = [5, 2]\n [hello, world] /= [1, 2]\n",
         "[hello, world] = [5, 2]\n [hello, world] /= [true, false]\n",
         '[hello, world] = ["5", 2]\n [hello, world] /= ["1", 2]\n',
-        "[hello, world] = [[5], 2]\n [hello, world] /= [[1], 2]\n",
+        
         "fn bar args\n return 5\nend\n[x, y] = [bar{}, bar{}+1]\n",
         "data Car [model_type, engine_type, color_type];  car = Car{}; [car.model_type, car.engine_type] = [1, 2]\n",
         "data Car [model_type, engine_type, color_type];  car = Car{0,0}; [car.model_type, car.engine_type] += [1, 2]\n",
@@ -245,11 +245,9 @@ def analyze(code: str, tmp_path):
         "data Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = 1; car.model_type /= 1\n",
         "data Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = [1]; car.model_type += [1]\n",
         "data Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = [1,1,1]; car.model_type *= 2\n",
-        "data Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = [1,1,1]; car.model_type *= [2]\n"
-        "data Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = [1,1,1]; car.model_type *= [2, 5 ,6]\n"
-        "data Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = [1,1,11,,,,,]; car.model_type -= [1]\n",
-        "data Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = [1,1,1,1,1,1]; car.model_type /= [1]\n",
-        "data Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = [1,1,1,1,1,1]; car.model_type /= [1,2,3,4,5,6]\n",
+        
+        
+        
         'data Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = set{[1]}; car.model_type += set{[1]}\n',
         'data Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = set{[1]}; car.model_type += set{[1]}\n',
         'data Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = set{[1]}; car.model_type += set{[1,2,3,4]}\n',
@@ -269,6 +267,12 @@ def analyze(code: str, tmp_path):
         "fn bar args\n return 5\nend\nx = bar{} + true\n",
         "fn bar args\n return 5\nend\nx = bar{} + false\n",
         'fn bar args\n return 5\nend\nx = bar{} + "3"\n',
+    
+        # Cases migrated for scalar broadcasting and array-only collection operations.
+        'a = [1]\nb = [[true]]\n a[0] -= b[0]\n',
+        'data Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = 1; car.model_type += [1]\n',
+        'data Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = 1; car.model_type -= [1]\n',
+        'data Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = 1; car.model_type /= [1]\n',
     ],
 )
 def test_semantic_valid(program, tmp_path):
@@ -313,7 +317,7 @@ def test_semantic_valid(program, tmp_path):
         'a = ["1"]\nb = [true]\n a[0] -= b[0]\n',
         'a = [1]\nb = ["2"]\n a[0] /= b[0]\n',
         'a = ["1"]\nb = [[1]]\n a[0] += b[0]\n',
-        "a = [1]\nb = [[true]]\n a[0] -= b[0]\n",
+        
         "x = 5\n p= 1 + x{1}",
         'a = [5, [2]]\n b = a["B" + "a"][3]',
         "a = [5, [2]]\n b = a[[1] + [1]][3]",
@@ -397,9 +401,9 @@ def test_semantic_valid(program, tmp_path):
         'data Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = "ford"; car.model_type *= [3]\n',
         'data Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = "ford"; car.model_type -= [1]\n',
         'data Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = "ford"; car.model_type /= [1]\n',
-        "data Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = 1; car.model_type += [1]\n",
-        "data Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = 1; car.model_type -= [1]\n",
-        "data Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = 1; car.model_type /= [1]\n",
+        
+        
+        
         'data Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = 1; car.model_type += "1"\n',
         'data Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = false; car.model_type -= "1"\n',
         'data Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = 1; car.model_type /= "1"\n',
@@ -414,6 +418,15 @@ def test_semantic_valid(program, tmp_path):
         "data Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = [1]; car.model_type[1] = 1\n",
         "data B [z]; b = B{[0]}; print{b.z[1]}\n",
         "data P [x]; p = P{1}; p{}\n",
+    
+        # Cases migrated for scalar broadcasting and array-only collection operations.
+        'x = [1]\ny = [2]\nx *= y\n',
+        'x = [1]\ny = [2]\nx /= y\n',
+        '[hello, world] = [[5], 2]\n [hello, world] *= [[1], 2]\n',
+        '[hello, world] = [[5], 2]\n [hello, world] /= [[1], 2]\n',
+        'data Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = [1,1,1]; car.model_type *= [2]\ndata Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = [1,1,1]; car.model_type *= [2, 5 ,6]\ndata Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = [1,1,11,,,,,]; car.model_type -= [1]\n',
+        'data Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = [1,1,1,1,1,1]; car.model_type /= [1]\n',
+        'data Car [model_type, engine_type, color_type]; car = Car{}; car.model_type = [1,1,1,1,1,1]; car.model_type /= [1,2,3,4,5,6]\n',
     ],
 )
 def test_semantic_invalid(program, tmp_path):

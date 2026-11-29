@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import inspect
 import sys
 
 from .lexing.lexer import Lexer, LexerError
@@ -41,20 +40,12 @@ def run_file(
 
         SemanticAnalysis(lex.text, roots).walk_program()
 
-        # --- only pass trace if supported ---
-        kwargs = {}
-        params = inspect.signature(Evaluator.__init__).parameters
-        if trace and ("trace" not in params):
-            print("note: this build doesn't support --trace; running normally.", file=sys.stderr)
-        elif "trace" in params:
-            kwargs["trace"] = bool(trace)
-
         Evaluator(
             lex.text,
             roots,
             allow_fs=not no_fs,
             max_call_depth=max_call_depth,
-            **kwargs,
+            trace=trace,
         ).eval_program()
         return 0
     except OSError as e:
@@ -89,7 +80,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("file", help="Path to a .bang file")
     p.add_argument("--tokens", action="store_true", help="Print tokens before running")
     p.add_argument("--ast", action="store_true", help="Print parsed block AST before running")
-    p.add_argument("--trace", action="store_true", help="Trace evaluation (if supported)")
+    p.add_argument("--trace", action="store_true", help="Trace statements, calls, and edits to stderr")
     p.add_argument(
         "--no-fs", action="store_true", help="Disable program file reads/writes; allow stdin"
     )

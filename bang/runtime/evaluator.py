@@ -8,7 +8,7 @@
 # tree-walking; in the semantic analyzer we are tree
 # walking for types, and in this we are tree walking for runtime values
 import operator
-from copy import deepcopy
+import sys
 from math import isfinite
 from types import GeneratorType
 from weakref import WeakValueDictionary
@@ -120,12 +120,15 @@ from bang.runtime.evaluator_nodes import (
     EditAnchor,
     EditContext,
     EditGraph,
+    EditOperations,
     EditRevision,
     EditScope,
     RuntimeEdit,
     RuntimeEditError,
     RuntimeEditReceipt,
     RuntimeEditResult,
+    array_difference,
+    array_scalar_values,
     edit_kind,
     edit_label,
     edit_same,
@@ -243,7 +246,7 @@ class _ContinueSignal(Exception):
 # basic things that allow for simulation such as a for loop
 
 
-class Evaluator:
+class Evaluator(EditOperations):
     MAX_CALL_DEPTH = 1024
     MAX_EDIT_OBJECTS = 10000
     MAX_EDIT_ITEMS = 100000
@@ -387,7 +390,7 @@ class Evaluator:
         T_ASTERISK_ASSIGN_ENUM_VAL: T_ASTERISK_ENUM_VAL,
     }
 
-    def __init__(self, file, roots, *, allow_fs=True, max_call_depth=None):
+    def __init__(self, file, roots, *, allow_fs=True, max_call_depth=None, trace=False):
         self.file = file
         self.roots = roots
         self._edit_context = None
@@ -396,6 +399,7 @@ class Evaluator:
         self._edit_uid = 0
         self._edit_tracking = False
         self.allow_fs = bool(allow_fs)
+        self.trace = bool(trace)
         self.max_call_depth = self.MAX_CALL_DEPTH if max_call_depth is None else max_call_depth
         if type(self.max_call_depth) is not int or self.max_call_depth < 1:
             raise ValueError("max_call_depth must be a positive integer")
@@ -449,6 +453,8 @@ class Evaluator:
     # typically but its clearer to just call the specific expression
     # in some cases although this could change
     def _construct_steps(self, root):
+        if self.trace:
+            self._trace("statement", getattr(root, "meta_data", None), type(root).__name__)
         if self._edit_context is not None:
             self._edit_context.tick()
         handler = self.construct_to_eval.get(type(root))
@@ -614,14 +620,20 @@ class Evaluator:
     # every time a var is assigned we throw it into our current scope
     # to let expressions which use the var in the future know that exists in the current scope
     # with each initalized var being associated with its respective type
-    def initalize_var(self, left_hand, right_hand, metadata=None):
+    def _binding_scope(self, name):
         for depth in range(len(self.scope_stack) - 1, -1, -1):
             scope = self.scope_stack[depth]
-            if left_hand in scope:
-                self._store_binding(scope, left_hand, right_hand, metadata)
-                return
-        # Otherwise define it in the current scope
-        self._store_binding(self.scope_stack[-1], left_hand, right_hand, metadata)
+            if name in scope:
+                if depth == 0 and self.func_depth:
+                    context = self._edit_context
+                    anchor = None if context is None else context.reverse.get(id(scope))
+                    if anchor is None or (anchor, ("binding", name)) not in context.bindings:
+                        return self.scope_stack[-1]
+                return scope
+        return self.scope_stack[-1]
+
+    def initalize_var(self, left_hand, right_hand, metadata=None):
+        self._store_binding(self._binding_scope(left_hand), left_hand, right_hand, metadata)
 
     def search_for_var(self, name, potential_error):
         for scope in reversed(self.scope_stack):
@@ -664,7 +676,7 @@ class Evaluator:
             else:
                 scope = self.search_for_var(name, root.left_hand.meta_data)
                 current = scope[name]
-                target = self.scope_stack[-1] if scope is self.built_in_functions else scope
+                target = self._binding_scope(name)
                 value = yield self._expression_steps(expression)
                 operation = self.BIN_OP_NODE_CLASS(
                     None, self.ASSIGNMENT_TO_NORMAL_OPS[root.op], root.meta_data, None
@@ -691,6 +703,20 @@ class Evaluator:
         raise EvaluatorError(
             self.file, message, metadata.line, metadata.column_start, metadata.column_end
         )
+
+    def _trace(self, event, metadata=None, detail=""):
+        if not self.trace:
+            return
+        row, column = getattr(metadata, "line", 0), getattr(metadata, "column_start", 0)
+        detail = str(detail).replace("\r", "\\r").replace("\n", "\\n")[:240]
+        staged = " stage" if self._edit_context is not None else ""
+        try:
+            print(f"[trace] {row}:{column} depth={self.func_depth}{staged} {event} {detail}".rstrip(),
+                  file=sys.stderr)
+        except (OSError, UnicodeError):
+            # An unavailable diagnostic stream must not change program effects
+            # or lose a receipt after an otherwise successful commit.
+            self.trace = False
 
     def _read_index(self, base, key, metadata, level=1):
         if isinstance(key, slice) and type(base) not in (list, str):
@@ -753,7 +779,9 @@ class Evaluator:
                 name = left_hand.value
                 for scope in reversed(self.scope_stack):
                     if name in scope:
-                        return scope, name, left_hand.meta_data, 0, "binding"
+                        destination = self._binding_scope(name)
+                        kind = "binding" if destination is scope else "shadow_binding"
+                        return destination, name, left_hand.meta_data, 0, kind
                 if create:
                     return self.scope_stack[-1], name, left_hand.meta_data, 0, "binding"
                 if name in self.built_in_functions:
@@ -806,6 +834,8 @@ class Evaluator:
                 return self._read_index(target, key, metadata, level)
             if kind == "builtin_binding":
                 return self.built_in_functions[key]
+            if kind == "shadow_binding":
+                return self.search_for_var(key, metadata)[key]
             if kind == "field":
                 return self._read_field(target, key, metadata)
             if self._edit_context is not None:
@@ -826,7 +856,7 @@ class Evaluator:
                         metadata,
                     )
             try:
-                if kind in ("binding", "builtin_binding"):
+                if kind in ("binding", "builtin_binding", "shadow_binding"):
                     self._store_binding(target, key, value, metadata)
                 else:
                     self._store_editable(target, key, value, metadata)
@@ -1080,6 +1110,8 @@ class Evaluator:
         if type(callee) is self.RUN_TIME_FUNCTION:
             return (yield self._call_steps(callee, args, metadata, keyword_names))
         if type(callee) is RUN_TIME_BUILTIN and callee in self.built_in_function_objects:
+            if self.trace:
+                self._trace("builtin", metadata, callee.name)
             try:
                 bound = bind_builtin(callee.name, args, keyword_names, kind_of=runtime_kind)
             except ValueError as error:
@@ -1172,413 +1204,58 @@ class Evaluator:
                 root.meta_data.column_end,
             ) from error
 
-    def _modulo_values(self, root, left, right):
-        """Numeric modulo with recursive array broadcasting, without host recursion."""
-        # Validate even unpaired elements in an empty broadcast, consistently
-        # with checking. Repeated acyclic subarrays are fine; cycles are not.
-        checks, active, complete = [(left, False), (right, False)], set(), set()
-        while checks:
-            value, finished = checks.pop()
-            if type(value) is not list:
-                if type(value) not in _NUMBER_TYPES:
-                    self._error("modulo operands must be numbers or numeric arrays", root.meta_data)
-                continue
-            identity = id(value)
-            if finished:
-                active.remove(identity)
-                complete.add(identity)
-            elif identity in active:
-                self._error("modulo arrays cannot contain cycles", root.meta_data)
-            elif identity not in complete:
-                active.add(identity)
-                checks.append((value, True))
-                checks.extend((item, False) for item in value)
-        output = [None]
-        tasks = [(left, right, output, 0)]
-        while tasks:
-            a, b, target, position = tasks.pop()
-            ta, tb = type(a), type(b)
-            if ta is not list and tb is not list:
-                if b == 0:
-                    self._error("modulo by zero", root.meta_data)
-                target[position] = self._checked_real_result(operator.mod(a, b))
-                continue
-            if ta is list and tb is list:
-                if len(a) == len(b):
-                    pairs = list(zip(a, b))
-                elif len(a) == 1:
-                    pairs = [(a[0], item) for item in b]
-                elif len(b) == 1:
-                    pairs = [(item, b[0]) for item in a]
-                else:
-                    self._error(
-                        "array modulo requires equal lengths or a singleton operand", root.meta_data
-                    )
-            else:
-                pairs = [(item, b) for item in a] if ta is list else [(a, item) for item in b]
-            result = [None] * len(pairs)
-            target[position] = result
-            for i in range(len(pairs) - 1, -1, -1):
-                x, y = pairs[i]
-                tasks.append((x, y, result, i))
-        return output[0]
-
     def _apply_binary_values(self, root, left, right):
-        if root.op == T_MODULO_ENUM_VAL:
-            return self._modulo_values(root, left, right)
-        T_PLUS_ENUM_VAL = self.T_PLUS_ENUM_VAL
-        T_MINUS_ENUM_VAL = self.T_MINUS_ENUM_VAL
-        T_ASTERISK_ENUM_VAL = self.T_ASTERISK_ENUM_VAL
-        T_SLASH_ENUM_VAL = self.T_SLASH_ENUM_VAL
-        T_DSLASH_ENUM_VAL = self.T_DSLASH_ENUM_VAL
-        T_EXPO_ENUM_VAL = self.T_EXPO_ENUM_VAL
-        T_EQ_ENUM_VAL = self.T_EQ_ENUM_VAL
-        T_NEQ_ENUM_VAL = self.T_NEQ_ENUM_VAL
-        T_LT_ENUM_VAL = self.T_LT_ENUM_VAL
-        T_LEQ_ENUM_VAL = self.T_LEQ_ENUM_VAL
-        T_GT_ENUM_VAL = self.T_GT_ENUM_VAL
-        T_GTEQ_ENUM_VAL = self.T_GTEQ_ENUM_VAL
-        T_AND_ENUM_VAL = self.T_AND_ENUM_VAL
-        T_OR_ENUM_VAL = self.T_OR_ENUM_VAL
-        T_IN_ENUM_VAL = self.T_IN_ENUM_VAL
-
-        op = root.op
+        op, lt, rt = root.op, type(left), type(right)
         if op in (T_EQ_ENUM_VAL, T_NEQ_ENUM_VAL):
             return left == right if op == T_EQ_ENUM_VAL else left != right
-        # Booleans participate in all numeric overloads like 0 and 1.
-        if type(left) is bool:
-            left = int(left)
-        if type(right) is bool:
-            right = int(right)
-        type_left = type(left)
-        type_right = type(right)
-
-        if type_left in (set, frozenset) and type_right in (set, frozenset):
-            if op == T_IN_ENUM_VAL and type_left is set:
-                self._error(
-                    "set membership needs a hashable item; use frozen=true for a set member",
-                    root.meta_data,
-                )
-            operations = {
-                T_PLUS_ENUM_VAL: operator.or_,
-                T_MINUS_ENUM_VAL: operator.sub,
-                T_LT_ENUM_VAL: operator.lt,
-                T_LEQ_ENUM_VAL: operator.le,
-                T_GT_ENUM_VAL: operator.gt,
-                T_GTEQ_ENUM_VAL: operator.ge,
-                T_IN_ENUM_VAL: lambda a, b: a in b,
-                T_AND_ENUM_VAL: lambda a, b: a and b,
-                T_OR_ENUM_VAL: lambda a, b: a or b,
-            }
-            if op not in operations:
+        if lt is list and rt is list:
+            if op == T_PLUS_ENUM_VAL:
+                return left + right
+            if op == T_MINUS_ENUM_VAL:
+                return array_difference(left, right)
+            if op in self.ARITH_OPS:
+                self._error("two arrays support only '+' concatenation and '-' removal", root.meta_data)
+        elif (lt is list or rt is list) and op in self.ARITH_OPS:
+            scalar = right if lt is list else left
+            if type(scalar) not in _NUMBER_TYPES:
                 self._error(operator_message(op, left, right), root.meta_data)
-            return operations[op](left, right)
-
-        # -------------------------------------------
-        # INT OPERATIONS START
-        # -------------------------------------------
-
-        def eval_int_bin_op(left, op_type_id, right):
-            # every supported operation between two ints in bang
-
-            supported_types = {
-                T_PLUS_ENUM_VAL: operator.add,
-                T_MINUS_ENUM_VAL: operator.sub,
-                T_ASTERISK_ENUM_VAL: operator.mul,
-                T_SLASH_ENUM_VAL: operator.truediv,
-                T_DSLASH_ENUM_VAL: operator.floordiv,
-                T_EXPO_ENUM_VAL: operator.pow,
-                T_EQ_ENUM_VAL: operator.eq,
-                T_NEQ_ENUM_VAL: operator.ne,
-                T_LT_ENUM_VAL: operator.lt,
-                T_LEQ_ENUM_VAL: operator.le,
-                T_GT_ENUM_VAL: operator.gt,
-                T_GTEQ_ENUM_VAL: operator.ge,
-                T_AND_ENUM_VAL: lambda a, b: a and b,
-                T_OR_ENUM_VAL: lambda a, b: a or b,
-            }
-
-            if op_type_id in (T_SLASH_ENUM_VAL, T_DSLASH_ENUM_VAL) and right == 0:
-                raise EvaluatorError(
-                    self.file,
-                    "division by zero",
-                    root.meta_data.line,
-                    root.meta_data.column_start,
-                    root.meta_data.column_end,
-                )
-
-            if op_type_id not in supported_types:
-                raise EvaluatorError(
-                    self.file,
-                    operator_message(op, left, right),
-                    root.meta_data.line,
-                    root.meta_data.column_start,
-                    root.meta_data.column_end,
-                )
-
-            return supported_types[op](left, right)
-
-        # -------------------------------------------
-        # INT OPERATIONS END
-        # -------------------------------------------
-
-        # -------------------------------------------
-        # STRING OPERATIONS START
-        # -------------------------------------------
-
-        def eval_str_bin_op(left, op, right):
-            def str_sub(a, b):
-                return a.replace(b, "")
-
-            def str_div(a, b):
-                if b == "":
-                    return list(a)
-                return a.split(b)
-
-            supported_types = {
-                T_PLUS_ENUM_VAL: operator.add,
-                T_MINUS_ENUM_VAL: str_sub,
-                T_SLASH_ENUM_VAL: str_div,
-                T_LT_ENUM_VAL: operator.lt,
-                T_LEQ_ENUM_VAL: operator.le,
-                T_GT_ENUM_VAL: operator.gt,
-                T_GTEQ_ENUM_VAL: operator.ge,
-                T_EQ_ENUM_VAL: operator.eq,
-                T_NEQ_ENUM_VAL: operator.ne,
-                T_AND_ENUM_VAL: lambda a, b: a and b,
-                T_OR_ENUM_VAL: lambda a, b: a or b,
-                T_IN_ENUM_VAL: lambda a, b: a in b,
-            }
-
-            if op not in supported_types:
-                raise EvaluatorError(
-                    self.file,
-                    operator_message(op, left, right),
-                    root.meta_data.line,
-                    root.meta_data.column_start,
-                    root.meta_data.column_end,
-                )
-
-            return supported_types[op](left, right)
-
-        # -------------------------------------------
-        # STRING OPERATIONS END
-        # -------------------------------------------
-
-        # -------------------------------------------
-        # LIST OPERATIONS START
-        # -------------------------------------------
-
-        def eval_list_bin_op(left, op, right):
-            def list_div_helper(a, b, div_type):
-                if b == 0:
-                    raise EvaluatorError(
-                        self.file,
-                        "attempted divison by zero",
-                        root.meta_data.line,
-                        root.meta_data.column_start,
-                        root.meta_data.column_end,
-                    )
-                return self._checked_real_result(a / b if div_type == "true" else a // b)
-
-            def list_sub(a, b):
-                try:
-                    to_remove = set(b)
-                    return [x for x in a if x not in to_remove]
-                except TypeError:
-                    return [x for x in a if x not in b]
-
-            def list_mul(a, b):
-                if type(a) is list and type(b) is list:
-                    if len(a) != len(b):
-                        if 1 not in (len(a), len(b)):
-                            raise EvaluatorError(
-                                self.file,
-                                "list element-wise multiplication is not "
-                                "supported between lists of different lengths where"
-                                "multiplicand length is not one",
-                                root.meta_data.line,
-                                root.meta_data.column_start,
-                                root.meta_data.column_end,
-                            )
-                        multiplier = b[0] if len(b) == 1 else a[0]
-                        base = a if len(a) != 1 else b
-                        return [self._checked_real_result(x * multiplier) for x in base]
-                    else:
-                        return [
-                            self._checked_real_result(i * j) for i, j in zip(a, b, strict=False)
-                        ]
-                else:
-                    # this will be where operations such as [1] * 3
-                    # go which we will need to change semantic pass to allow
-                    pass
-
-            def list_divide(a, b, kind):
-                if len(a) == len(b):
-                    return [list_div_helper(x, y, kind) for x, y in zip(a, b, strict=False)]
-                if len(a) == 1:
-                    return [list_div_helper(a[0], y, kind) for y in b]
-                if len(b) == 1:
-                    return [list_div_helper(x, b[0], kind) for x in a]
-                raise EvaluatorError(
-                    self.file,
-                    "list division requires equal lengths or a singleton operand",
-                    root.meta_data.line,
-                    root.meta_data.column_start,
-                    root.meta_data.column_end,
-                )
-
-            def list_div(a, b):
-                return list_divide(a, b, "true")
-
-            def list_floor_div(a, b):
-                return list_divide(a, b, "floor")
-
-            supported_types = {
-                T_PLUS_ENUM_VAL: operator.add,
-                T_MINUS_ENUM_VAL: list_sub,
-                T_ASTERISK_ENUM_VAL: list_mul,
-                T_SLASH_ENUM_VAL: list_div,
-                T_DSLASH_ENUM_VAL: list_floor_div,
-                T_LT_ENUM_VAL: operator.lt,
-                T_LEQ_ENUM_VAL: operator.le,
-                T_GT_ENUM_VAL: operator.gt,
-                T_GTEQ_ENUM_VAL: operator.ge,
-                T_EQ_ENUM_VAL: operator.eq,
-                T_NEQ_ENUM_VAL: operator.ne,
-                T_AND_ENUM_VAL: lambda a, b: a and b,
-                T_OR_ENUM_VAL: lambda a, b: a or b,
-                T_IN_ENUM_VAL: lambda a, b: a in b,
-            }
-
-            if op not in supported_types:
-                raise EvaluatorError(
-                    self.file,
-                    operator_message(op, left, right),
-                    root.meta_data.line,
-                    root.meta_data.column_start,
-                    root.meta_data.column_end,
-                )
-
-            return supported_types[op](left, right)
-
-        # -------------------------------------------
-        # LIST OPERATIONS END
-        # -------------------------------------------
-
-        def eval_set_bin_op(left, op, right):
-            def set_add(a, b):
-                return a | b
-
-            supported_types = {
-                T_PLUS_ENUM_VAL: set_add,
-                T_MINUS_ENUM_VAL: operator.sub,
-                T_LT_ENUM_VAL: operator.lt,
-                T_LEQ_ENUM_VAL: operator.le,
-                T_GT_ENUM_VAL: operator.gt,
-                T_GTEQ_ENUM_VAL: operator.ge,
-                T_EQ_ENUM_VAL: operator.eq,
-                T_NEQ_ENUM_VAL: operator.ne,
-                T_AND_ENUM_VAL: lambda a, b: a and b,
-                T_OR_ENUM_VAL: lambda a, b: a or b,
-            }
-
-            if op not in supported_types:
-                raise EvaluatorError(
-                    self.file,
-                    operator_message(op, left, right),
-                    root.meta_data.line,
-                    root.meta_data.column_start,
-                    root.meta_data.column_end,
-                )
-
-            return supported_types[op](left, right)
-
-        def eval_dict_bin_op(left, op, right):
-            def dict_add(a, b):
-                return a | b
-
-            def dict_sub(a, b):
-                return {k: v for k, v in a.items() if k not in b}
-
-            supported_types = {
-                T_PLUS_ENUM_VAL: dict_add,
-                T_MINUS_ENUM_VAL: dict_sub,
-                T_EQ_ENUM_VAL: operator.eq,
-                T_NEQ_ENUM_VAL: operator.ne,
-                T_AND_ENUM_VAL: lambda a, b: a and b,
-                T_OR_ENUM_VAL: lambda a, b: a or b,
-            }
-
-            if op not in supported_types:
-                raise EvaluatorError(
-                    self.file,
-                    operator_message(op, left, right),
-                    root.meta_data.line,
-                    root.meta_data.column_start,
-                    root.meta_data.column_end,
-                )
-
-            return supported_types[op](left, right)
-
-        def eval_different_bin_op(left, op, right):
-            def eval_different_in(a, b):
-                try:
-                    return a in b
-                except TypeError:
-                    raise EvaluatorError(
-                        self.file,
-                        operator_message(op, a, b),
-                        root.meta_data.line,
-                        root.meta_data.column_start,
-                        root.meta_data.column_end,
-                    ) from None
-
-            supported_types = {
-                (list, int, T_ASTERISK_ENUM_VAL): lambda a, b: [
-                    deepcopy(i) for i in a for _ in range(b)
-                ],
-                (int, list, T_ASTERISK_ENUM_VAL): lambda a, b: [
-                    deepcopy(i) for i in b for _ in range(a)
-                ],
-                (str, int, T_ASTERISK_ENUM_VAL): operator.mul,
-                (int, str, T_ASTERISK_ENUM_VAL): operator.mul,
-                T_EQ_ENUM_VAL: operator.eq,
-                T_NEQ_ENUM_VAL: operator.ne,
-                T_AND_ENUM_VAL: lambda a, b: a and b,
-                T_OR_ENUM_VAL: lambda a, b: a or b,
-                T_IN_ENUM_VAL: eval_different_in,
-            }
-
-            if op not in supported_types and (type(left), type(right), op) not in supported_types:
-                raise EvaluatorError(
-                    self.file,
-                    operator_message(op, left, right),
-                    root.meta_data.line,
-                    root.meta_data.column_start,
-                    root.meta_data.column_end,
-                )
-
-            return (
-                supported_types[op](left, right)
-                if op in supported_types
-                else supported_types[(type(left), type(right), op)](left, right)
-            )
-
-        type_dispatch = {
-            int: eval_int_bin_op,
-            float: eval_int_bin_op,
-            bool: eval_int_bin_op,
-            str: eval_str_bin_op,
-            list: eval_list_bin_op,
-            set: eval_set_bin_op,
-            dict: eval_dict_bin_op,
-        }
-        same_type = (int, float, bool)
-        dispatcher = eval_different_bin_op
-        if type_left is type_right or (type_left in same_type and type_right in same_type):
-            dispatcher = type_dispatch.get(type_left, eval_different_bin_op)
-        return dispatcher(left, op, right)
+            if lt is list:
+                return array_scalar_values(left, right, lambda a, b: self._eval_binary_values(root, a, b))
+            return array_scalar_values(right, left, lambda b, a: self._eval_binary_values(root, a, b))
+        if op == T_IN_ENUM_VAL:
+            if lt is set and rt in (set, frozenset):
+                self._error("set membership needs a hashable item; use frozen=true for a set member",
+                            root.meta_data)
+            return left in right
+        if op in (T_AND_ENUM_VAL, T_OR_ENUM_VAL):
+            return (left and right) if op == T_AND_ENUM_VAL else (left or right)
+        relational = {T_LT_ENUM_VAL: operator.lt, T_LEQ_ENUM_VAL: operator.le,
+                      T_GT_ENUM_VAL: operator.gt, T_GTEQ_ENUM_VAL: operator.ge}
+        if op in relational and (lt is rt and lt in (str, list)
+                                 or lt in (set, frozenset) and rt in (set, frozenset)):
+            return relational[op](left, right)
+        if lt in (set, frozenset) and rt in (set, frozenset):
+            if op == T_PLUS_ENUM_VAL:
+                return left | right
+            if op == T_MINUS_ENUM_VAL:
+                return left - right
+        if lt is dict and rt is dict:
+            if op == T_PLUS_ENUM_VAL:
+                return left | right
+            if op == T_MINUS_ENUM_VAL:
+                return {key: value for key, value in left.items() if key not in right}
+        if lt is str and rt is str:
+            if op == T_PLUS_ENUM_VAL:
+                return left + right
+            if op == T_MINUS_ENUM_VAL:
+                return left.replace(right, "")
+            if op == T_SLASH_ENUM_VAL:
+                return list(left) if right == "" else left.split(right)
+        if op == T_ASTERISK_ENUM_VAL and (
+            lt is str and rt in (int, bool) or rt is str and lt in (int, bool)
+        ):
+            return left * right
+        self._error(operator_message(op, left, right), root.meta_data)
 
     # -------------------------------------------
     # BINARY OPERATIONS END
@@ -1686,6 +1363,8 @@ class Evaluator:
         self.scope_stack = list(closure) + [frame]
         self.loop_depth = 0
         self.func_depth += 1
+        if self.trace:
+            self._trace("call", meta_data, callee.name or "<anonymous>")
         try:
             if parameters is not None and not direct:
                 for parameter in parameters:
@@ -1697,7 +1376,11 @@ class Evaluator:
             try:
                 yield self._block_steps(callee.body)
             except _ReturnSignal as sig:
+                if self.trace:
+                    self._trace("return", meta_data, format_value(sig.value))
                 return sig.value
+            if self.trace:
+                self._trace("return", meta_data, "none")
         finally:
             self.scope_stack = saved_stack
             self.loop_depth = saved_loop_depth
@@ -1832,6 +1515,8 @@ class Evaluator:
             context.wrote(frame, name, role="binding", metadata=metadata)
         else:
             self._edit_normal_write(frame, name, role="binding")
+        if self.trace:
+            self._trace("bind", metadata, name + " = " + format_value(value)[:160])
 
     def _store_editable(self, target, key, value, metadata):
         context = self._edit_context
@@ -1846,6 +1531,8 @@ class Evaluator:
             context.wrote(target, key, structural=structural, metadata=metadata)
         else:
             self._edit_normal_write(target, key, structural=structural)
+        if self.trace:
+            self._trace("write", metadata, type_name(target))
 
     def _edit_allowed_targets(self, graph, roots, bindings):
         allowed, writable, visited = set(), set(bindings), set()
@@ -1887,9 +1574,11 @@ class Evaluator:
     def _edit_steps(self, root):
         if self._edit_context is not None:
             self._error("nested edit staging is not allowed; use 'edit previous'", root.meta_data)
+        self._trace("edit.begin", root.meta_data)
         try:
             change = yield self._stage_edit_steps(root)
         except EvaluatorError as error:
+            self._trace("edit.failed", root.meta_data, error.msg)
             # Store data only. Retaining the exception/traceback would retain the
             # abandoned staging graph and resumable execution frames as well.
             captured = RuntimeEditError(
@@ -1900,6 +1589,9 @@ class Evaluator:
                 self, EditGraph({}, {}), EditGraph({}, {}), frozenset(), frozenset(), {}, (),
                 frozenset(), frozenset(), {}, captured,
             )
+        else:
+            self._trace("edit.ready" if change.error is None else "edit.failed", root.meta_data,
+                        str(len(change.writes)) + " writes")
         if root.return_result:
             if not self.func_depth:
                 self._error("'return edit' is only valid inside a function", root.meta_data)
@@ -2121,524 +1813,3 @@ class Evaluator:
         return RuntimeEdit(self, before, after, frozenset(reads), writes, dependencies, roots,
                            frozenset(context.allowed), frozenset(context.bindings), locations)
 
-    def _prune_edit_graphs(self, before, after, roots, required):
-        """Retain observed cells and target graphs, not unrelated old globals/history."""
-        scope_names = {}
-        full_scopes = set()
-        for anchor, key in required:
-            if anchor.kind == "scope":
-                if key == EDIT_WHOLE:
-                    full_scopes.add(anchor)
-                elif key[0] == "binding":
-                    scope_names.setdefault(anchor, set()).add(key[1])
-        for root in roots:
-            if isinstance(root, tuple) and root[0].kind == "scope":
-                scope_names.setdefault(root[0], set()).add(root[1][1])
-        anchors = {key[0] for key in required}
-        anchors.update(root[0] if isinstance(root, tuple) else root for root in roots)
-        all_states = dict(before.states) | after.states
-        by_id = {id(anchor.obj): anchor for anchor in all_states}
-        pending, visited = list(anchors), set()
-        while pending:
-            anchor = pending.pop()
-            if anchor in visited:
-                continue
-            visited.add(anchor)
-            for graph in (before, after):
-                if anchor not in graph.states:
-                    continue
-                state = graph.states[anchor]
-                if anchor.kind == "scope" and anchor not in full_scopes:
-                    state = tuple((name, value) for name, value in state
-                                  if name in scope_names.get(anchor, ()))
-                values = [item for pair in state for item in pair] if anchor.kind in (
-                    "scope", "mapping", "record"
-                ) else state
-                for value in values:
-                    child = by_id.get(id(value))
-                    if child is not None and child not in visited:
-                        pending.append(child)
-        result = []
-        for graph in (before, after):
-            states = {anchor: state for anchor, state in graph.states.items() if anchor in visited}
-            for anchor in states:
-                if anchor.kind == "scope" and anchor not in full_scopes:
-                    states[anchor] = tuple((name, value) for name, value in states[anchor]
-                                           if name in scope_names.get(anchor, ()))
-            result.append(EditGraph(states, {anchor: graph.stamps[anchor] for anchor in states}))
-        return tuple(result)
-
-    def _edit_project(self, base, values, sources=None):
-        """Build a frozen result and logical revisions without changing live objects."""
-        states, stamps = dict(base.states), dict(base.stamps)
-        groups = {}
-        for location in values:
-            groups.setdefault(location[0], []).append(location)
-        for anchor, locations in groups.items():
-            epoch, shape, versions, slots = stamps[anchor]
-            versions = dict(versions)
-            whole = anchor, EDIT_WHOLE
-            if whole in values:
-                state = values[whole]
-                source = None if sources is None else sources.get(whole)
-                if source is not None:
-                    _, shape, versions, slots = source.stamps[anchor]
-                    versions = dict(versions)
-                else:
-                    shape = self._edit_revision(whole, base.version(whole), state)
-                    versions = {}
-                    if anchor.kind == "array":
-                        slots = tuple((shape.number, index) for index in range(len(state)))
-            else:
-                state = list(states[anchor]) if anchor.kind == "array" else dict(states[anchor])
-                positions = {slot: index for index, slot in enumerate(slots)}
-                for location in sorted(locations, key=self._edit_sort_key):
-                    key, value = location[1], values[location]
-                    if anchor.kind == "array":
-                        if key[1] not in positions:
-                            raise ValueError("edit refers to an obsolete array element")
-                        state[positions[key[1]]] = value
-                    elif value is EDIT_ABSENT:
-                        state.pop(key[1], None)
-                    else:
-                        state[key[1]] = value
-                    source = None if sources is None else sources.get(location)
-                    versions[key] = (
-                        source.version(location) if source is not None else
-                        self._edit_revision(location, base.version(location), value)
-                    )
-                state = tuple(state) if anchor.kind == "array" else tuple(state.items())
-            states[anchor] = state
-            stamps[anchor] = epoch + 1, shape, versions, slots
-        return EditGraph(states, stamps)
-
-    def _require_edit(self, value, metadata):
-        if type(value) is RuntimeEditReceipt:
-            value = value.transition
-        if type(value) is not RuntimeEdit or value.owner is not self:
-            self._error("expected an edit from this runtime", metadata)
-        return value
-
-    def _edit_issue(self, kind, location, expected, actual, message, positions=None):
-        line, column = (positions or {}).get(location, (1, 1))
-
-        def display(value):
-            if value is EDIT_ABSENT:
-                return "<absent>"
-            if type(value) is tuple:
-                value = list(value)
-            try:
-                return format_value(value)[:500]
-            except (ValueError, RecursionError, OverflowError):
-                return "<value>"
-
-        return (kind, location[0].uid, edit_label(location), display(expected), display(actual),
-                message, line, column)
-
-    def _edit_stale(self, change):
-        if change.error is not None:
-            return change.failure_issues()
-        issues = []
-        anchors = {key[0] for key in change.reads | change.writes}
-        live = EditGraph({anchor: anchor.state() for anchor in anchors},
-                         {anchor: anchor.stamps() for anchor in anchors})
-        for location in sorted(change.reads | change.writes, key=self._edit_sort_key):
-            version, value = live.version(location), live.value(location)
-            if (version != change.before.version(location)
-                    or not edit_same(value, change.before.value(location))):
-                issues.append(self._edit_issue(
-                    "stale", location, change.before.value(location), value,
-                    "target or read dependency changed since staging", change.locations,
-                ))
-                if len(issues) >= 64:
-                    break
-        return tuple(issues)
-
-    @staticmethod
-    def _edit_overlaps(left, right):
-        if left[0] is not right[0]:
-            return False
-        return left[1] == right[1] or EDIT_WHOLE in (left[1], right[1])
-
-    def _edit_subset(self, left, right):
-        if left.error is not None or right.error is not None:
-            return left == right
-        if not left.writes <= right.writes or not set(left.roots) <= set(right.roots):
-            return False
-        if not (left.reads | left.writes) <= (right.reads | right.writes):
-            return False
-        for origin, (reads, writes) in left.origins.items():
-            included = right.origins.get(origin)
-            if included is None or not reads <= included[0] or not writes <= included[1]:
-                return False
-        for key in left.reads | left.writes:
-            if left.before.version(key) != right.before.version(key):
-                return False
-            if not edit_same(left.before.value(key), right.before.value(key)):
-                return False
-        return all(edit_same(left.after.value(key), right.after.value(key))
-                   and left.after.version(key) == right.after.version(key)
-                   and left.dependencies.get(key, frozenset())
-                   <= right.dependencies.get(key, frozenset())
-                   for key in left.writes)
-
-    @staticmethod
-    def _edit_index(locations):
-        result = {}
-        for anchor, key in locations:
-            result.setdefault(anchor, {})[key] = (anchor, key)
-        return result
-
-    @staticmethod
-    def _edit_matching(location, index):
-        anchor, key = location
-        entries = index.get(anchor, {})
-        if key == EDIT_WHOLE:
-            return entries.values()
-        return tuple(entries[item] for item in (key, EDIT_WHOLE) if item in entries)
-
-    def _edit_plan_conflicts(self, left, right, *, sequential=False):
-        if left.error is not None:
-            return left.failure_issues()
-        if right.error is not None:
-            return right.failure_issues()
-        issues, seen = [], set()
-        left_keys, right_keys = left.reads | left.writes, right.reads | right.writes
-        left_written = {key[0] for key in left.writes}
-
-        def add(kind, key, expected, actual, message):
-            if len(issues) < 64 and (kind, key) not in seen:
-                seen.add((kind, key))
-                issues.append(self._edit_issue(
-                    kind, key, expected, actual, message, right.locations
-                ))
-
-        expected_graph = left.after if sequential else left.before
-        shared = {key[0] for key in left_keys} & {key[0] for key in right_keys}
-        for anchor in shared:
-            if anchor.kind != "scope":
-                key = anchor, EDIT_WHOLE
-                if expected_graph.version(key) != right.before.version(key):
-                    add("base_mismatch", key, expected_graph.value(key), right.before.value(key),
-                        "edits were captured from incompatible object revisions")
-        for key in right_keys:
-            if key[0] not in expected_graph.states:
-                continue
-            relevant = sequential and key[0] in left_written or key in left_keys
-            if relevant and (
-                expected_graph.version(key) != right.before.version(key)
-                or not edit_same(expected_graph.value(key), right.before.value(key))
-            ):
-                add("base_mismatch", key, expected_graph.value(key), right.before.value(key),
-                    "successor must be staged from the predecessor result" if sequential else
-                    "edits captured different starting facts")
-        if sequential:
-            return tuple(issues[:64])
-        shared_origins = {origin for origin in left.origins.keys() & right.origins.keys()
-                          if left.origins[origin] == right.origins[origin]}
-
-        def contributors(plan, position):
-            result = {}
-            for origin, footprints in plan.origins.items():
-                for key in footprints[position]:
-                    result.setdefault(key, set()).add(origin)
-            return result
-
-        identical = {key for key in left.writes & right.writes
-                     if edit_same(left.after.value(key), right.after.value(key))
-                     and left.after.version(key) == right.after.version(key)}
-        right_writes = self._edit_index(right.writes)
-        for a in left.writes:
-            for b in self._edit_matching(a, right_writes):
-                if not (a == b and a in identical):
-                    add("write_write", a, left.after.value(a), right.after.value(b),
-                        "edits propose competing writes")
-                    if len(issues) >= 64:
-                        return tuple(issues)
-        for first, second in ((left, right), (right, left)):
-            second_reads = self._edit_index(second.reads)
-            writers = contributors(first, 1)
-            readers = contributors(second, 0)
-            for write in first.writes:
-                for read in self._edit_matching(write, second_reads):
-                    # Reusing a previously checked subplan is idempotent. A new
-                    # operation must not consume a fact another operation writes,
-                    # even when their final replacement values happen to agree.
-                    participants = writers[write] | readers[read]
-                    if len(participants) == 1 or participants <= shared_origins:
-                        continue
-                    add("read_write", write, first.after.value(write), second.before.value(read),
-                        "one edit changes a fact used by the other")
-                    if len(issues) >= 64:
-                        return tuple(issues)
-        return tuple(issues[:64])
-
-    def _edit_external_reads(self, location, produced, graph):
-        """Retain the part of an observation not supplied by a predecessor."""
-        if not self._edit_matching(location, produced):
-            return frozenset((location,))
-        anchor, key = location
-        if key != EDIT_WHOLE or EDIT_WHOLE in produced.get(anchor, {}):
-            return frozenset()
-        # A point write does not supply the rest of a whole-object observation.
-        # Keep its structure plus every untouched slot/field/binding as guards.
-        state = graph.states[anchor]
-        keys = (
-            (("item", slot) for slot in graph.stamps[anchor][3])
-            if anchor.kind == "array" else
-            (("binding" if anchor.kind == "scope" else
-              "field" if anchor.kind == "record" else "key", name) for name, _ in state)
-        )
-        remaining = {(anchor, EDIT_SHAPE)}
-        remaining.update((anchor, item) for item in keys
-                         if not self._edit_matching((anchor, item), produced))
-        return frozenset(remaining)
-
-    def _edit_base_union(self, left, right, *, sequential=False):
-        states, stamps = dict(left.before.states), dict(left.before.stamps)
-        left_required = left.reads | left.writes
-        for anchor, state in right.before.states.items():
-            if anchor not in states:
-                states[anchor], stamps[anchor] = state, right.before.stamps[anchor]
-            elif anchor.kind == "scope":
-                values = dict(states[anchor])
-                epoch, shape, versions, slots = stamps[anchor]
-                versions = dict(versions)
-                for name, value in state:
-                    location = anchor, ("binding", name)
-                    if name not in values or location not in left_required:
-                        if not sequential or location not in left.writes:
-                            values[name] = value
-                            if location[1] in right.before.stamps[anchor][2]:
-                                versions[location[1]] = right.before.stamps[anchor][2][location[1]]
-                states[anchor] = tuple(values.items())
-                stamps[anchor] = epoch, shape, versions, slots
-        for source in (left.after, right.after):
-            for anchor in source.states:
-                if anchor not in states:
-                    states[anchor], stamps[anchor] = source.states[anchor], source.stamps[anchor]
-        if (len(states) > self.MAX_EDIT_OBJECTS
-                or sum(map(len, states.values())) > self.MAX_EDIT_ITEMS):
-            raise ValueError("combined edit exceeds the object/item limit")
-        return EditGraph(states, stamps)
-
-    def _combine_edits(self, left, right, metadata, *, sequential=False):
-        left, right = self._require_edit(left, metadata), self._require_edit(right, metadata)
-        if left.error is not None:
-            return left
-        if right.error is not None:
-            return right
-        if not sequential and left == right:
-            return left
-        issues = self._edit_plan_conflicts(left, right, sequential=sequential)
-        if issues:
-            self._error(
-                f"edit conflict ({issues[0][0]}): {issues[0][5]}; use conflicts{{...}} for details",
-                metadata,
-            )
-        before = self._edit_base_union(left, right, sequential=sequential)
-        values = {key: left.after.value(key) for key in left.writes}
-        sources = {key: left.after for key in left.writes}
-        dependencies = {key: set(value) for key, value in left.dependencies.items()}
-        for key in sorted(right.writes, key=self._edit_sort_key):
-            anchor, resource = key
-            whole = anchor, EDIT_WHOLE
-            if sequential and (whole in values or resource == EDIT_WHOLE):
-                removed = [item for item in values if item[0] is anchor]
-                deps = set().union(*(dependencies.get(item, set()) for item in removed))
-                for item in removed:
-                    values.pop(item, None)
-                    sources.pop(item, None)
-                    dependencies.pop(item, None)
-                values[whole] = right.after.states[anchor]
-                sources[whole] = right.after
-                deps.update(right.dependencies.get(key, ()))
-                dependencies[whole] = deps
-            else:
-                values[key] = right.after.value(key)
-                sources[key] = right.after
-                dependencies.setdefault(key, set()).update(right.dependencies.get(key, ()))
-        reads = set(left.reads)
-        if len(values) > self.MAX_EDIT_WRITES:
-            raise ValueError("combined edit exceeds its change limit")
-        left_writes = self._edit_index(left.writes)
-        external = {}
-        for key in right.reads:
-            external[key] = (
-                self._edit_external_reads(key, left_writes, left.after)
-                if sequential else frozenset((key,))
-            )
-            reads.update(external[key])
-        if len(reads) > self.MAX_EDIT_ITEMS:
-            raise ValueError("combined edit exceeds the read-dependency limit")
-
-        origins = {origin: (set(observed), set(written))
-                   for origin, (observed, written) in left.origins.items()}
-        for origin, (observed, written) in right.origins.items():
-            target_reads, target_writes = origins.setdefault(origin, (set(), set()))
-            for key in observed:
-                target_reads.update(external[key])
-            target_writes.update(written)
-        origins = {
-            origin: (frozenset(observed), frozenset(
-                key if key in values else (key[0], EDIT_WHOLE)
-                for key in written if key in values or (key[0], EDIT_WHOLE) in values
-            )) for origin, (observed, written) in origins.items()
-        }
-        if sum(1 + len(r) + len(w) for r, w in origins.values()) > self.MAX_EDIT_ITEMS:
-            raise ValueError("combined edit exceeds the provenance limit")
-        # Close recorded derivation dependencies before allowing later subtraction.
-        dependency_index = self._edit_index(dependencies)
-        dependency_items = sum(map(len, dependencies.values()))
-        for key, deps in dependencies.items():
-            pending = list(deps)
-            while pending:
-                for other in self._edit_matching(pending.pop(), dependency_index):
-                    if other == key:
-                        continue
-                    extra = dependencies[other] - deps
-                    dependency_items += len(extra)
-                    if dependency_items > self.MAX_EDIT_ITEMS:
-                        raise ValueError("combined edit exceeds the read-dependency limit")
-                    deps.update(extra)
-                    pending.extend(extra)
-        if dependency_items > self.MAX_EDIT_ITEMS:
-            raise ValueError("combined edit exceeds the read-dependency limit")
-        roots = tuple(sorted(set(left.roots) | set(right.roots), key=lambda root: (
-            root[0].uid, repr(root[1])) if isinstance(root, tuple) else (root.uid, "")))
-        after = self._edit_project(before, values, sources)
-        return RuntimeEdit(self, before, after, frozenset(reads), frozenset(values),
-                           {key: frozenset(value) for key, value in dependencies.items()}, roots,
-                           left.allowed | right.allowed, left.bindings | right.bindings,
-                           left.locations | right.locations, origins=origins)
-
-    def _subtract_edits(self, left, right, metadata):
-        if left.error is not None:
-            return left
-        if right.error is not None:
-            return right
-        if not self._edit_subset(right, left):
-            self._error("edit subtraction requires an included edit", metadata)
-        remaining = left.writes - right.writes
-        for key in remaining:
-            if any(self._edit_overlaps(dependency, removed)
-                   for dependency in left.dependencies.get(key, ()) for removed in right.writes):
-                self._error("edit subtraction would remove a required dependency", metadata)
-        values = {key: left.after.value(key) for key in remaining}
-        after = self._edit_project(left.before, values, {key: left.after for key in remaining})
-        return RuntimeEdit(self, left.before, after, left.reads, remaining,
-                           {key: left.dependencies.get(key, frozenset()) for key in remaining},
-                           left.roots, left.allowed, left.bindings, left.locations,
-                           origins={origin: (reads, writes & remaining)
-                                    for origin, (reads, writes) in left.origins.items()})
-
-    def _inverse_edit(self, value, metadata):
-        change = self._require_edit(value, metadata)
-        if change.error is not None:
-            return change
-        values = {key: change.before.value(key) for key in change.writes}
-        after = self._edit_project(change.after, values)
-        reads = set(change.writes)
-        # Validate mutable payloads and any structural assumptions during reversal.
-        for key in change.reads:
-            if key[1] in (EDIT_WHOLE, EDIT_SHAPE):
-                reads.add(key)
-        dependencies, items = {}, 0
-        for key in change.writes:
-            guards = (
-                {key} | change.before.payload_guards((key,)) | change.after.payload_guards((key,))
-            )
-            if key[0].kind in ("array", "mapping"):
-                guards.add((key[0], EDIT_SHAPE))
-            items += len(guards)
-            if items > self.MAX_EDIT_ITEMS:
-                raise ValueError("inverse edit exceeds the read-dependency limit")
-            reads.update(guards)
-            dependencies[key] = frozenset(guards)
-        return RuntimeEdit(self, change.after, after, frozenset(reads), change.writes,
-                           dependencies, change.roots,
-                           change.allowed, change.bindings, change.locations)
-
-    def _edit_operator(self, root, left, right):
-        both = type(left) is RuntimeEdit and type(right) is RuntimeEdit
-        if root.op in (self.T_EQ_ENUM_VAL, self.T_NEQ_ENUM_VAL):
-            same = left == right if both else False
-            return same if root.op == self.T_EQ_ENUM_VAL else not same
-        if not both or left.owner is not self or right.owner is not self:
-            self._error("edit operators require two edits from this runtime", root.meta_data)
-        if root.op == self.T_PLUS_ENUM_VAL:
-            return self._combine_edits(left, right, root.meta_data)
-        if root.op == self.T_MINUS_ENUM_VAL:
-            return self._subtract_edits(left, right, root.meta_data)
-        if root.op in (self.T_LEQ_ENUM_VAL, self.T_LT_ENUM_VAL):
-            return self._edit_subset(left, right) and (
-                root.op == self.T_LEQ_ENUM_VAL or left != right
-            )
-        if root.op in (self.T_GTEQ_ENUM_VAL, self.T_GT_ENUM_VAL):
-            return self._edit_subset(right, left) and (
-                root.op == self.T_GTEQ_ENUM_VAL or left != right
-            )
-        self._error("unsupported edit operator", root.meta_data)
-
-    @staticmethod
-    def _commit_edit_object(anchor, state):
-        if anchor.kind == "record":
-            anchor.obj.fields = state
-        elif anchor.kind == "array":
-            anchor.obj[:] = state
-        elif anchor.kind in ("mapping", "scope"):
-            anchor.obj.clear()
-            anchor.obj.update(state)
-        elif anchor.kind == "set":
-            anchor.obj.clear()
-            anchor.obj.update(state)
-        else:
-            raise ValueError("immutable edit target")
-
-    def _apply_edit(self, value, metadata):
-        if self._edit_context is not None:
-            self._error("apply and undo are not allowed while staging an edit", metadata)
-        change = self._require_edit(value, metadata)
-        if change.error is not None:
-            return RuntimeEditResult(False, error=change.error)
-        issues = self._edit_stale(change)
-        if issues:
-            return RuntimeEditResult(False, issues=issues)
-        changed = {key[0] for key in change.writes}
-        # Refresh mutable data snapshots while retaining the captured lexical view.
-        live = EditGraph.capture(self, extra=[(a.obj, a.kind) for a in change.before.states
-                                              if a.kind != "scope"])
-        states, stamps = dict(change.before.states), dict(change.before.stamps)
-        states.update(live.states)
-        stamps.update(live.stamps)
-        for anchor in changed:
-            states[anchor], stamps[anchor] = anchor.state(), anchor.stamps()
-        before = EditGraph(states, stamps)
-        values = {key: change.after.value(key) for key in change.writes}
-        after = self._edit_project(before, values, {key: change.after for key in values})
-        transition = RuntimeEdit(self, before, after, change.reads, change.writes,
-                                 change.dependencies, change.roots, change.allowed,
-                                 change.bindings, change.locations, origins=change.origins)
-        result = RuntimeEditResult(True, RuntimeEditReceipt(transition))
-        prepared = []
-        for anchor in sorted(changed, key=lambda item: item.uid):
-            if anchor.kind in ("record", "mapping", "scope"):
-                old, new = dict(anchor.state()), dict(after.states[anchor])
-            elif anchor.kind == "array":
-                old, new = list(anchor.obj), list(after.states[anchor])
-            else:
-                old, new = set(anchor.obj), set(after.states[anchor])
-            prepared.append((anchor, old, new, anchor.stamps()))
-        applied = []
-        try:
-            for anchor, old, new, old_stamps in prepared:
-                applied.append((anchor, old, old_stamps))
-                self._commit_edit_object(anchor, new)
-            for anchor in changed:
-                anchor.epoch, anchor.shape, anchor.versions, anchor.slots = after.stamps[anchor]
-        except BaseException:
-            for anchor, old, old_stamps in reversed(applied):
-                self._commit_edit_object(anchor, old)
-                anchor.epoch, anchor.shape, anchor.versions, anchor.slots = old_stamps
-            raise
-        return result

@@ -51,14 +51,14 @@ def evaluate(code: str, tmp_path, *, analyze=True):
         "x = [1]\ny = [2]\nz = x + y\n",
         "x = [1,2]\ny = [2]\nz = x - y\n",
         "x = [1]\ny = 2\nz = x * y\n",
-        "x = [1]\ny = [2]\nz = x * y\n",
-        "x = [1,2,3]\ny = [2]\nz = x / y\n",
+        
+        
         "x = 2\ny = [1]\nz = x * y\n",
         "x = [1]\ny = [2]\nx += y\n",
         "x = [1,2]\ny = [2]\nx -= y\n",
         "x = [1]\ny = 2\nx *= y\n",
-        "x = [1]\ny = [2]\nx *= y\n",
-        "x = [1,2,3]\ny = [2]\nx /= y\n",
+        
+        
         "x = 2\ny = [1]\nx *= y\n",
         # string arithmetic
         'x = "12"\ny = "2"\nz = x - y\n',
@@ -232,8 +232,8 @@ def evaluate(code: str, tmp_path, *, analyze=True):
         "range{1, 9, true}\n",
         "range{9} + range{7}\n",
         "range{9} * 4\n",
-        "range{9} / [2]\n",
-        "range{9} * [4]\n",
+        
+        
         "range{9} - [1,2]\n",
         "data Class [rand]; class = Class{[1, 9, 2]}; range{class.rand}\n",
         "data Class [rand]; class = Class{[0, 10, -1]}; range{class.rand}\n",
@@ -279,12 +279,12 @@ def evaluate(code: str, tmp_path, *, analyze=True):
         "fn bar args\n return [5]\nend\n hello = 5\n [hello] *= bar{}\n",
         "fn bar args\n return [true]\nend\n hello = 5\n[hello] *= bar{}\n",
         'fn bar args\n return [5]\nend\n hello = "5"\n[hello] *= bar{}\n',
-        "fn bar args\n return [[4]]\nend\n hello = [5]\n[hello] *= bar{}\n",
+        
         "fn bar args\n return [4]\nend\n hello = [5]\n[hello] *= bar{}\n",
         "fn bar args\n return [5]\nend\n hello = 5\n [hello] /= bar{}\n",
         "fn bar args\n return [true]\nend\n hello = 5\n[hello] /= bar{}\n",
         'fn bar args\n return ["5"]\nend\n hello = "5"\n[hello] /= bar{}\n',
-        "fn bar args\n return [[4]]\nend\n hello = [5]\n[hello] /= bar{}\n",
+        
         "data Class [rand]; class = Class{[0, 10, -1]}; class.rand[0] = 4\n",
         "data Class [rand]; class = Class{}; [[1,2,3,4][0], class.rand] = [1, 2]\n",
         "data Class [rand, rand2]; class = Class{}; [class.rand, class.rand2] = [1, 2]\n",
@@ -316,6 +316,11 @@ def evaluate(code: str, tmp_path, *, analyze=True):
         "data C [xs]; c = C{[1,2,3]}; set{(c.xs + [4]) * 2}\n",
         "data N [next]; n = N{}; n.next = N{}; n.next.next = N{}\n",
         "data P [x]; p = P{}; [[1,2][0], p.x] = [9, 8]; print{p.x}\n",
+    
+        # Cases migrated for scalar broadcasting and array-only collection operations.
+        'fn bar args\n return 5\nend\nx = bar{} + [2,3,4]\n',
+        'sum{[1,2,3,[1]]}\n',
+        'data Class [rand]; class = Class{[1,2,3,[1]]}; sum{class.rand}\n',
     ],
 )
 def test_evaluator_valid(program, tmp_path):
@@ -347,7 +352,7 @@ def test_evaluator_valid(program, tmp_path):
         'fn foo args; return set{[1,2]}; end; b = foo{}[1]\n',
         'fn foo args; return set{[1,2]}; end; data Class [rand]; class = Class{foo}; b = class.rand{}[1]\n',
         # illegal arithmetic
-        "fn bar args\n return 5\nend\nx = bar{} + [2,3,4]\n",
+        
         'fn bar args\n return 5\nend\nx = bar{} + "3"\n',
         'fn bar args\n return "5"\nend\nx = 1 + bar{}\n',
         'fn bar args\n return [1]\nend\nx = "1" + bar{}\n',
@@ -374,11 +379,11 @@ def test_evaluator_valid(program, tmp_path):
         'sum{[1,2,3,"4"]}\n',
         'sum{[1,2,3,set{}]}\n',
         'sum{[1,2,3,dict{}]}\n',
-        'sum{[1,2,3,[1]]}\n',
+        
         'data Class [rand]; class = Class{[1,2,3,"4"]}; sum{class.rand}\n',
         "data Class [rand]; class = Class{[1,2,3,set{}]}; sum{class.rand}\n",
         "data Class [rand]; class = Class{[1,2,3,dict{}]}; sum{class.rand}\n",
-        "data Class [rand]; class = Class{[1,2,3,[1]]}; sum{class.rand}\n",
+        
         # illegal built in min function
         'min{[1,2,3,"4"]}\n',
         "min{1,2,3,[5]}\n",
@@ -489,6 +494,16 @@ def test_evaluator_valid(program, tmp_path):
         "data P [x]; arr = [P{1}]; print{arr[1+1].x}\n",
         # calling an instance like a function → not callable
         "data P [x]; fn foo args; return P{1}; end; foo{}{}\n",
+    
+        # Cases migrated for scalar broadcasting and array-only collection operations.
+        'x = [1]\ny = [2]\nz = x * y\n',
+        'x = [1,2,3]\ny = [2]\nz = x / y\n',
+        'x = [1]\ny = [2]\nx *= y\n',
+        'x = [1,2,3]\ny = [2]\nx /= y\n',
+        'range{9} / [2]\n',
+        'range{9} * [4]\n',
+        'fn bar args\n return [[4]]\nend\n hello = [5]\n[hello] *= bar{}\n',
+        'fn bar args\n return [[4]]\nend\n hello = [5]\n[hello] /= bar{}\n',
     ],
 )
 def test_evaluator_invalid(program, tmp_path):

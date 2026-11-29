@@ -365,8 +365,33 @@ class SemanticAnalysis:
         self.loop_depth = 0
         self.func_depth = 0
         self.edit_depth = 0
+        self.forward_declarations = []
+
+    def _function_signature(self, root):
+        parameters = (None if root.parameters is None else
+                      tuple((p.name, p.default is not None) for p in root.parameters))
+        return self.FUNCTION_TYPE_CLASS(parameters=parameters, variadic_name=root.arg_list_name)
+
+    def _future_functions(self, statements):
+        declarations = {}
+        for root in statements:
+            if type(root) is self.FUNCTION_NODE_CLASS and root.name:
+                declarations[root.name] = self._function_signature(root)
+            elif (type(root) is self.ASSIGNMENT_NODE_CLASS
+                  and root.op == self.T_ASSIGN_ENUM_VAL
+                  and type(root.left_hand) is self.IDENTIFIER_NODE_CLASS
+                  and type(root.right_hand.root_expr) is self.FUNCTION_NODE_CLASS):
+                declarations[root.left_hand.value] = self._function_signature(root.right_hand.root_expr)
+        return declarations
 
     def walk_program(self):
+        self.forward_declarations.append(self._future_functions(self.roots))
+        try:
+            self._walk_program()
+        finally:
+            self.forward_declarations.pop()
+
+    def _walk_program(self):
         for construct in self.roots:
             try:
                 self.walk_construct(construct)
@@ -420,14 +445,7 @@ class SemanticAnalysis:
 
     def _function_type(self, root, *, binding_name=None):
         parameters = root.parameters
-        signature = (
-            None
-            if parameters is None
-            else tuple((p.name, p.default is not None) for p in parameters)
-        )
-        function_type = self.FUNCTION_TYPE_CLASS(
-            parameters=signature, variadic_name=root.arg_list_name
-        )
+        function_type = self._function_signature(root)
         if binding_name is not None:
             self.initalize_var(binding_name, function_type)
         saved_scopes = self.scope_stack
@@ -468,10 +486,12 @@ class SemanticAnalysis:
         self.initalize_var(dataclass_name, declaration)
 
     def walk_block(self, root):
-        # A block just walks its children in the current scope
-
-        for construct in root.block:
-            self.walk_construct(construct)
+        self.forward_declarations.append(self._future_functions(root.block))
+        try:
+            for construct in root.block:
+                self.walk_construct(construct)
+        finally:
+            self.forward_declarations.pop()
 
     def _widen_loop_bindings(self, root):
         """Assignments may have run on a previous iteration of this loop."""
@@ -664,6 +684,8 @@ class SemanticAnalysis:
         for depth in range(len(self.scope_stack) - 1, -1, -1):
             scope = self.scope_stack[depth]
             if left_hand in scope:
+                if depth == 0 and self.func_depth and not self.edit_depth:
+                    break
                 scope[left_hand] = right_hand
                 return
         # Otherwise define it in the current scope
@@ -676,6 +698,12 @@ class SemanticAnalysis:
         for scope in reversed(self.scope_stack):
             if name in scope:
                 return scope[name]
+        if self.func_depth:
+            for declarations in reversed(self.forward_declarations):
+                if name in declarations:
+                    # Like other captured values, a future binding may change
+                    # before this body executes. Validate the actual call then.
+                    return self.DYNAMIC_TYPE_CLASS()
         if name in self.builtin_facts:
             # A captured user frame may acquire a shadow before a function runs.
             return self.DYNAMIC_TYPE_CLASS() if self.func_depth else self.builtin_facts[name]
@@ -697,8 +725,15 @@ class SemanticAnalysis:
         numeric = (self.NUMBER_TYPE_CLASS, self.BOOL_TYPE_CLASS)
         if dynamic in (lt, rt) or op in (self.T_AND_ENUM_VAL, self.T_OR_ENUM_VAL):
             return dynamic()
-        if op == T_MODULO_ENUM_VAL:
-            pending, seen = [left, right], set()
+        if op in self.ARITH_OPS and self.ARRAY_TYPE_CLASS in (lt, rt):
+            if lt is rt:
+                if op not in (self.T_PLUS_ENUM_VAL, self.T_MINUS_ENUM_VAL):
+                    self._error("two arrays support only '+' concatenation and '-' removal", root)
+                return self.ARRAY_TYPE_CLASS(None)
+            scalar, array = (right, left) if lt is self.ARRAY_TYPE_CLASS else (left, right)
+            if type(scalar) not in numeric:
+                self._error(operator_message(op, left, right), root)
+            pending, seen = [array], set()
             while pending:
                 fact = pending.pop()
                 if id(fact) in seen:
@@ -707,9 +742,12 @@ class SemanticAnalysis:
                 if type(fact) is self.ARRAY_TYPE_CLASS:
                     pending.extend(fact.value or ())
                 elif type(fact) not in numeric + (dynamic,):
-                    self._error("modulo operands must be numbers or numeric arrays", root)
-            return (self.ARRAY_TYPE_CLASS(None) if self.ARRAY_TYPE_CLASS in (lt, rt)
-                    else self.NUMBER_TYPE_CLASS(None))
+                    self._error("array arithmetic requires numeric elements", root)
+            return self.ARRAY_TYPE_CLASS(None)
+        if op == T_MODULO_ENUM_VAL:
+            if lt not in numeric or rt not in numeric:
+                self._error("modulo operands must be numbers", root)
+            return self.NUMBER_TYPE_CLASS(None)
         set_types = (self.SET_TYPE_CLASS, self.FROZEN_SET_TYPE_CLASS)
         if (
             lt in set_types
@@ -812,11 +850,14 @@ class SemanticAnalysis:
         """Return the current fact and a writer for the same abstract location."""
         typ = type(target)
         if typ is self.IDENTIFIER_NODE_CLASS:
-            for frame in reversed(self.scope_stack):
+            for depth in range(len(self.scope_stack) - 1, -1, -1):
+                frame = self.scope_stack[depth]
                 if target.value in frame:
+                    destination = (self.scope_stack[-1] if depth == 0 and self.func_depth
+                                   and not self.edit_depth else frame)
                     return (
                         frame[target.value],
-                        lambda value, frame=frame: frame.__setitem__(target.value, value),
+                        lambda value, frame=destination: frame.__setitem__(target.value, value),
                     )
             if require_existing and target.value not in self.builtin_facts:
                 self._error("variable not initialized", target)

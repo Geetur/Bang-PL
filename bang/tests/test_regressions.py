@@ -53,11 +53,165 @@ def compile_program(code, *, analyze=True, **runtime_options):
 
 
 class RegressionTests(unittest.TestCase):
+    def test_array_scalar_arithmetic_and_multiset_subtraction(self):
+        self.assert_output(
+            'print{[2,4,6]+2,[2,4,6]-2,[2,4,6]*2,[2,4,6]/4}; '
+            'print{10-[2,4,6],12/[2,4,6],2**[1,2,3]}; '
+            'print{[1,2]+[3,4],[1,1,2,3]-[1,3],[1,2,1,1]-[1,1]}; '
+            'a=[[1,2],[3]]; b=a+2; b[0][0]=99; print{a,b}',
+            '[4, 6, 8] [0, 2, 4] [4, 8, 12] [0.5, 1.0, 1.5]\n'
+            '[8, 6, 4] [6.0, 3.0, 2.0] [2, 4, 8]\n'
+            '[1, 2, 3, 4] [1, 2] [2, 1]\n[[1, 2], [3]] [[99, 4], [5]]\n',
+        )
+
+    def test_array_removal_preserves_retained_object_identities(self):
+        evaluator = compile_program(
+            'data P [n]; p=P{1}; a=[p,p,[1],[1],none,error{"a"},error{"b"}]; '
+            'b=a-[p,[1],error]'
+        )
+        evaluator.eval_program()
+        v = evaluator.scope_stack[0]
+        self.assertEqual(len(v['b']), 4)
+        self.assertIs(v['b'][0], v['a'][1])
+        self.assertIs(v['b'][1], v['a'][3])
+        self.assertIsNone(v['b'][2])
+        self.assertIs(v['b'][3], v['a'][6])
+        self.assertEqual(len(v['a']), 7)
+
+    def test_generated_array_scalar_operations_and_removal_match_models_1000_cases(self):
+        from collections import Counter
+        import operator
+
+        rng = random.Random(861031)
+        operations = (('+', operator.add), ('-', operator.sub), ('*', operator.mul),
+                      ('/', operator.truediv), ('//', operator.floordiv),
+                      ('%', operator.mod), ('**', operator.pow))
+        for trial in range(1000):
+            symbol, operation = operations[trial % len(operations)]
+            values = [rng.randrange(1, 6) for _ in range(rng.randrange(7))]
+            scalar = rng.randrange(1, 6)
+            left = [rng.randrange(6) for _ in range(rng.randrange(12))]
+            right = [rng.randrange(6) for _ in range(rng.randrange(8))]
+            counts, removed = Counter(right), []
+            for value in left:
+                if counts[value]:
+                    counts[value] -= 1
+                else:
+                    removed.append(value)
+            with self.subTest(trial=trial, symbol=symbol):
+                evaluator = compile_program(
+                    f'a={values}; forward=a{symbol}{scalar}; backward={scalar}{symbol}a; '
+                    f'removed={left}-{right}'
+                )
+                evaluator.eval_program()
+                v = evaluator.scope_stack[0]
+                self.assertEqual(v['forward'], [operation(x, scalar) for x in values])
+                self.assertEqual(v['backward'], [operation(scalar, x) for x in values])
+                self.assertEqual(v['removed'], removed)
+                self.assertEqual(v['a'], values)
+
+    def test_mutual_forward_references_and_runtime_declaration_order(self):
+        self.assert_output(
+            'fn even {n}; if n==0; return true; end; return odd{n-1}; end; '
+            'fn odd {n}; if n==0; return false; end; return even{n-1}; end; '
+            'print{even{100},odd{101}}; '
+            'fn factory {}; fn first {x} return second{x}+1; '
+            'fn second {x} return x*2; return first; end; f=factory{}; print{f{4}}; '
+            'fn later_call {} return future{7}; fn future {x,y} return x+y; '
+            'future=fn args return args[0]; print{later_call{}}',
+            '1 1\n9\n7\n',
+        )
+        with self.assertRaisesRegex(EvaluatorError, "variable not initialized 'later'"):
+            compile_program('fn first {} return later{}; first{}; fn later {} return 1').eval_program()
+        with self.assertRaisesRegex(SemanticError, 'typo'):
+            compile_program('fn first {} return typo{}; first{}')
+
+    def test_function_name_assignment_shadows_globals_and_preserves_private_captures(self):
+        self.assert_output(
+            'x=7; a=1; b=2; fn target {} return 1; '
+            'fn local {}; x=x+1; x+=2; [a,b]=[8,9]; '
+            'fn target {} return 2; return [x,a,b,target{}]; end; '
+            'print{local{},local{},x,a,b,target{}}; '
+            'fn maker {seed}; value=seed; fn advance {amount}; value+=amount; '
+            'return value; end; return advance; end; '
+            'left=maker{0}; right=maker{10}; print{left{2},left{3},right{4}}; '
+            'values=[1]; fn mutate {}; append{values,2}; values=[9]; return values; end; '
+            'print{mutate{},values}',
+            '[10, 8, 9, 2] [10, 8, 9, 2] 7 1 2 1\n2 5 14\n[9] [1, 2]\n',
+        )
+
+    def test_explicit_edits_can_update_global_bindings_and_keep_undo_checked(self):
+        self.assert_output(
+            'x=1; fn proposal {}; return edit x; x=9; end; end; '
+            'e=proposal{}; print{x,e.after}; r=apply{e}; print{r.ok,x}; '
+            'print{undo{r.receipt}.ok,x}; '
+            'fn private_plan {}; x=3; return edit x; x=4; end; end; '
+            'p=private_plan{}; q=apply{p}; print{q.ok,x,p.after}',
+            '1 9\n1 9\n1 1\n1 1 4\n',
+        )
+
+    def test_generated_function_shadowing_and_private_closures_500_cases(self):
+        rng = random.Random(137852)
+        for trial in range(500):
+            initial, delta = rng.randrange(-100, 101), rng.randrange(-20, 21)
+            with self.subTest(trial=trial):
+                evaluator = compile_program(
+                    f'value={initial}; fn local {{}}; value+={delta}; return value; end; '
+                    'first=local{}; second=local{}; '
+                    'fn factory {value}; fn bump {delta}; value+=delta; return value; end; '
+                    'return bump; end; counter=factory{value}; '
+                    f'private_first=counter{{{delta}}}; private_second=counter{{{delta}}}'
+                )
+                evaluator.eval_program()
+                v = evaluator.scope_stack[0]
+                self.assertEqual(v['value'], initial)
+                self.assertEqual((v['first'], v['second']), (initial + delta,) * 2)
+                self.assertEqual((v['private_first'], v['private_second']),
+                                 (initial + delta, initial + 2 * delta))
+
+    def test_trace_flag_reports_execution_on_stderr_without_changing_results(self):
+        root = Path(__file__).resolve().parents[2]
+        code = ('fn increment {x} return x+1; a=[increment{1}]; '
+                'e=edit a; a[0]=3; end; r=apply{e}; u=undo{r.receipt}; '
+                'bad=edit a; assert{false,message="captured"}; end; print{a,bad.ok}')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'trace.bang'
+            path.write_text(code, encoding='utf-8')
+            base = [sys.executable, '-m', 'bang', str(path), '--no-fs']
+            plain = subprocess.run(base, cwd=root, text=True, capture_output=True, timeout=15)
+            traced = subprocess.run(base + ['--trace'], cwd=root, text=True, capture_output=True, timeout=15)
+        self.assertEqual((plain.returncode, traced.returncode), (0, 0))
+        self.assertEqual(plain.stdout, '[2] 0\n')
+        self.assertEqual(traced.stdout, plain.stdout)
+        self.assertEqual(plain.stderr, '')
+        for event in ('statement', 'call increment', 'return', 'edit.begin', 'edit.ready',
+                      'apply.ok', 'edit.failed'):
+            self.assertIn(event, traced.stderr)
+        self.assertNotIn("doesn't support", traced.stderr)
+        self.assertNotIn('object at 0x', traced.stderr)
+        self.assertTrue(all(len(line) <= 320 for line in traced.stderr.splitlines()))
+
+    def test_unavailable_trace_stream_preserves_execution_and_application_receipts(self):
+        class BrokenStream:
+            def write(self, text):
+                if 'apply.ok' in text:
+                    raise OSError('diagnostic stream failed after commit')
+                return len(text)
+
+        evaluator = compile_program('a=[1]; e=edit a; a[0]=2; end; r=apply{e}', trace=True)
+        with patch('sys.stderr', BrokenStream()):
+            evaluator.eval_program()
+        values = evaluator.scope_stack[0]
+        self.assertEqual(values['a'], [2])
+        self.assertTrue(values['r'])
+        self.assertIsNotNone(values['r'].receipt)
+        self.assertFalse(evaluator.trace)
+
     def test_modulo_precedence_signs_arrays_and_compound_assignment(self):
         self.assert_output(
             'print{17%5,-17%5,17%-5,-17%-5,5.5%2,true%2}; '
             'print{20%6*3,20*3%7,2**3%3,20%6%3,2+17%5}; '
-            'print{[5,8]%3,10%[3,4],[[5,7],[8,10]]%[2],[]%[3]}; '
+            'print{[5,8]%3,10%[3,4],[[5,7],[8,10]]%2,[]%3}; '
             'a=[23,12]; a%=5; print{a}; a[0]%=2; print{a}',
             '2 3 -3 -2 1.5 1\n6 4 2 2 4\n'
             '[2, 2] [1, 2] [[1, 1], [0, 0]] []\n[3, 2]\n[1, 2]\n',
@@ -116,10 +270,10 @@ class RegressionTests(unittest.TestCase):
                 with self.subTest(code=code, analyze=analyze):
                     with self.assertRaises(SemanticError if analyze else EvaluatorError):
                         compile_program(code, analyze=analyze).eval_program()
-        for code in ('1%0', '1%false', '[5,6]%[2,0]', '[1,2]%[3,4,5]'):
+        for code in ('1%0', '1%false', '5%[2,0]'):
             with self.subTest(code=code), self.assertRaises(EvaluatorError):
                 compile_program(code).eval_program()
-        self.assert_output('a=[7,8]; e=edit a; a%= [3,0]; end; '
+        self.assert_output('a=[7,8]; e=edit a; a%=0; end; '
                            'print{e.ok,e.error.message,a}', '0 modulo by zero [7, 8]\n')
 
     def test_modulo_handles_deep_arrays_and_rejects_cycles(self):
@@ -128,7 +282,7 @@ class RegressionTests(unittest.TestCase):
             'for i 1500; b=b[0]; end; print{b}; '
             'a=[]; append{a,a}; e=edit a; a%=2; end; '
             'print{e.ok,e.error.message}',
-            '2\n0 modulo arrays cannot contain cycles\n',
+            '2\n0 invalid operator operands or numeric result: array arithmetic cannot contain cycles\n',
         )
 
     def test_abs_and_array_helpers_support_positional_named_and_alias_forms(self):
@@ -169,7 +323,7 @@ class RegressionTests(unittest.TestCase):
     def test_array_helper_edits_apply_undo_redo_and_track_aba(self):
         self.assert_output(
             'a=[1,2]; alias=a; e=edit a; append{a,3}; extend{a,[4,5]}; '
-            'removed=pop{a,0}; a[:]%=[3]; end; print{e.ok,a,e.after}; '
+            'removed=pop{a,0}; a[:]%=3; end; print{e.ok,a,e.after}; '
             'r=apply{e}; print{r.ok,a,alias}; u=undo{r.receipt}; print{u.ok,a}; '
             'redo=undo{u.receipt}; print{redo.ok,a}; '
             'stale=edit a; a[0]=99; end; append{a,7}; pop{a}; '
@@ -283,12 +437,12 @@ class RegressionTests(unittest.TestCase):
 
     def test_any_all_short_circuit_predicates_and_snapshot_the_input(self):
         self.assert_output(
-            'visits=[]; fn check {x}; visits+=[x]; return x; end; '
+            'visits=[]; fn check {x}; append{visits,x}; return x; end; '
             'print{any{[0,1,2],predicate=check},visits}; visits=[]; '
             'print{all{[1,0,2],predicate=check},visits}; '
             'print{any{[]},all{[]},any{[0,none,[]]},all{[1,"x",[0]]}}; '
             'values=[1,2]; visits=[]; '
-            'fn change {x}; visits+=[x]; values[:]=[]; return x==2; end; '
+            'fn change {x}; append{visits,x}; values[:]=[]; return x==2; end; '
             'print{any{values,predicate=change},visits,values}; '
             'print{any{[],predicate=fn {a,b} return a},'
             'all{[],predicate=fn {a,b} return a}}',
@@ -298,8 +452,8 @@ class RegressionTests(unittest.TestCase):
     def test_dictionary_helpers_keep_defaults_references_and_first_key_order(self):
         self.assert_output(
             'fallback=[]; found=get{dict{},"missing",fallback}; found[:]=[9]; '
-            'n=0; fn mark args; n+=1; return 99; end; '
-            'print{get{dict{"a",0},key="a",default=mark{}},n,fallback,get{dict{},"x"}}; '
+            'n=[0]; fn mark args; n[0]+=1; return 99; end; '
+            'print{get{dict{"a",0},key="a",default=mark{}},n[0],fallback,get{dict{},"x"}}; '
             'print{counts{"abaca"},counts{[true,1,false,none]}}; '
             'rows=[["Ada",2],["Lin",1],["Max",2]]; '
             'groups=group_by{rows,key=fn {row} return row[1]}; groups[2,0,0]="A"; '
@@ -328,8 +482,8 @@ class RegressionTests(unittest.TestCase):
 
     def test_assert_messages_are_eager_and_failures_have_source_locations(self):
         self.assert_output(
-            'n=0; fn message args; n+=1; return "unused"; end; '
-            'print{assert{true,message=message{}},n}', 'none 1\n',
+            'n=[0]; fn message args; n[0]+=1; return "unused"; end; '
+            'print{assert{true,message=message{}},n[0]}', 'none 1\n',
         )
         error = self.assert_diagnostic(
             'x=1\nassert{x>2,message="expected a larger value"}', EvaluatorError,
@@ -433,23 +587,23 @@ class RegressionTests(unittest.TestCase):
                      'counts{[1],key=change}','group_by{[1],key=change}'):
             with self.subTest(call=call):
                 self.assert_output(
-                    'value=1; fn change {x}; value="done"; return x; end; '
-                    +call+'; print{value+"!"}', 'done!\n',
+                    ('fn test_scope {}; '+('value=1; fn change {x}; value="done"; return x; end; '
+                    +call+'; print{value+"!"}')+'; end; test_scope{}'), 'done!\n',
                 )
         self.assert_output(
-            'values=[1,2]; visits=[]; '
-            'fn key {x}; visits+=[x]; values[:]=[]; return x; end; '
-            'print{group_by{values,key=key},visits,values}',
+            ('fn test_scope {}; '+('values=[1,2]; visits=[]; '
+            'fn key {x}; append{visits,x}; values[:]=[]; return x; end; '
+            'print{group_by{values,key=key},visits,values}')+'; end; test_scope{}'),
             '{1: [1], 2: [2]} [1, 2] []\n',
         )
         for call in ('any{[0,1,2],predicate=fail}','all{[0,1,2],predicate=fail}',
                      'counts{[0,1,2],key=fail}','group_by{[0,1,2],key=fail}'):
             evaluator=compile_program(
-                'n=0; fn fail {x}; n+=1; return 1/0; end; '
+                'n=[0]; fn fail {x}; n[0]+=1; return 1/0; end; '
                 'fn outer args; for i 1; return '+call+'; end; end; outer{}'
             )
             with self.subTest(call=call),self.assertRaises(EvaluatorError): evaluator.eval_program()
-            self.assertEqual(evaluator.scope_stack[0]['n'],1)
+            self.assertEqual(evaluator.scope_stack[0]['n'][0],1)
             self.assertEqual((len(evaluator.scope_stack),evaluator.func_depth,evaluator.loop_depth),(1,0,0))
 
     def test_every_builtin_shadows_locally_without_replacing_the_default(self):
@@ -478,15 +632,15 @@ class RegressionTests(unittest.TestCase):
             'fn maker args; len=0; fn next args; len+=1; return len; end; return next; end; '
             'counter=maker{}; print{counter{},counter{},len{"abc"}}; '
             'alias=len; fn change args; alias=fn args return 8; end; change{}; '
-            'print{alias{},len{"abc"}}; '
+            'print{alias{"abc"},len{"abc"}}; '
             'fn local args; len=len; return len{"abc"}; end; print{local{}}',
-            '1 2 3\n8 3\n3\n',
+            '1 2 3\n3 3\n3\n',
         )
         self.assert_output(
             'fn late args return len{1,2}; len=fn args return 9; print{late{}}', '9\n',
         )
         self.assert_output(
-            'len=0; fn bump args; len+=1; end; bump{}; bump{}; print{len}', '2\n',
+            'len=0; fn bump args; len+=1; end; bump{}; bump{}; print{len}', '0\n',
         )
         evaluator=compile_program('len+=1',analyze=False)
         with self.assertRaises(EvaluatorError): evaluator.eval_program()
@@ -828,22 +982,25 @@ class RegressionTests(unittest.TestCase):
         )
 
     def test_true_division_broadcasts_in_operand_order(self):
-        self.assert_output("print{[2] / [4,8], [4,8] / [2]}",
+        self.assert_output("print{2 / [4,8], [4,8] / 2}",
                            "[0.5, 0.25] [2.0, 4.0]\n")
 
     def test_floor_division_broadcasts_in_operand_order(self):
-        self.assert_output("print{[9] // [2,4], [9,8] // [2]}", "[4, 2] [4, 4]\n")
+        self.assert_output("print{9 // [2,4], [9,8] // 2}", "[4, 2] [4, 4]\n")
 
     def test_broadcast_zero_numerator_is_valid(self):
-        self.assert_output("print{[0] / [4,8]}", "[0.0, 0.0]\n")
+        self.assert_output("print{0 / [4,8]}", "[0.0, 0.0]\n")
 
     def test_broadcast_zero_denominator_is_rejected(self):
         with self.assertRaises(EvaluatorError):
-            compile_program("print{[2] / [4,0]}").eval_program()
+            compile_program("print{2 / [4,0]}").eval_program()
 
     def test_division_rejects_incompatible_shapes(self):
-        with self.assertRaises(EvaluatorError):
-            compile_program("print{[1,2] / [3,4,5]}").eval_program()
+        for op in ('*', '/', '//', '%', '**'):
+            for analyze in (True, False):
+                with self.subTest(op=op, analyze=analyze):
+                    with self.assertRaises(SemanticError if analyze else EvaluatorError):
+                        compile_program(f'[1,2] {op} [3,4]', analyze=analyze).eval_program()
 
     def test_nested_index_has_the_selected_elements_type(self):
         self.assert_output("a = [[1,2],[3,4]]; print{a[0][1] + 1}", "3\n")
@@ -911,9 +1068,9 @@ class RegressionTests(unittest.TestCase):
 
     def test_numeric_results_remain_finite_across_arrays_and_builtins(self):
         expressions = [
-            'big*2', '[big]*[2]', '[big]*[2,3]', '[2,3]*[big]',
-            '[big]/[tiny]', '[big]/[tiny,tiny]', '[big,big]/[tiny]',
-            '[big]//[tiny]', 'sum{[big,big]}', 'sum{[big,big]}', 'sum{set{[big,big*0.9]}}',
+            'big*2', '[big]*2', 'big*[2,3]', '[2,3]*big',
+            '[big]/tiny', 'big/[tiny,tiny]', '[big,big]/tiny',
+            '[big]//tiny', 'sum{[big,big]}', 'sum{[big,big]}', 'sum{set{[big,big*0.9]}}',
             '(-1)**0.5',
         ]
         for expression in expressions:
@@ -922,7 +1079,7 @@ class RegressionTests(unittest.TestCase):
                 with self.assertRaises(EvaluatorError):
                     evaluator.eval_program()
         self.assert_output(
-            'big=10.0**308; print{[big]*[1],sum{[big,-big]},sum{[]},[0]/[2],[]*[big]}',
+            'big=10.0**308; print{[big]*1,sum{[big,-big]},sum{[]},[0]/2,[]*big}',
             '[1e+308] 0.0 0 [0.0] []\n',
         )
 
@@ -967,8 +1124,8 @@ class RegressionTests(unittest.TestCase):
             ('fn f {a,b=a+1,c=b+1}; return [a,b,c]; end; print{f{4},f{4,c=9}}',
              '[4, 5, 6] [4, 5, 9]\n'),
             ('x=8; fn f {x=2}; x+=1; return x; end; print{f{},x}', '3 8\n'),
-            ('n=0; fn tick args; n+=1; return n; end; fn f {x=tick{}}; return x; end; '
-             'print{f{0},f{false},f{none},n,f{},n}', '0 0 none 0 1 1\n'),
+            ('n=[0]; fn tick args; n[0]+=1; return n[0]; end; fn f {x=tick{}}; return x; end; '
+             'print{f{0},f{false},f{none},n[0],f{},n[0]}', '0 0 none 0 1 1\n'),
             ('fn f items {count=len{items},state=[0]}; state[0]+=1; '
              'return [items,count,state[0]]; end; print{f{1,2},f{3,count=0}}',
              '[[1, 2], 2, 1] [[3], 0, 1]\n'),
@@ -1192,7 +1349,7 @@ class RegressionTests(unittest.TestCase):
              'return fn {} return tick{}; end; a=factory{}; b=factory{}; '
              'print{a{},a{},b{}}', '1 2 1\n'),
             ('x=1; fn move args; x=2; return 0; end; '
-             'print{(fn {v} return x){move{}}}', '2\n'),
+             'print{(fn {v} return x){move{}}}', '1\n'),
             ('fn fact {n} return (n<=1 && 1) || n*fact{n-1}; '
              'other=fn {n} return (n<=1 && 1) || n*other{n-1}; '
              'print{fact{6},other{6}}', '720 720\n'),
@@ -1249,7 +1406,7 @@ class RegressionTests(unittest.TestCase):
             ('a=[0,1,2,3,4]; a[::2]=[9,8,7]; print{a}; a[::-1]=a; print{a}',
              '[9, 1, 8, 3, 7]\n[7, 3, 8, 1, 9]\n'),
             ('a=[1,2,3]; a[1:2]+=[8]; print{a}; a[0:2]*=2; print{a}',
-             '[1, 2, 8, 3]\n[1, 1, 2, 2, 8, 3]\n'),
+             '[1, 2, 8, 3]\n[2, 4, 8, 3]\n'),
             ('a=[1,2]; a[:]=a; a[1:1]=a; print{a}', '[1, 1, 2, 2]\n'),
             ('a=[1]; a[:]=["ok"]; print{a[0]+"!"}', 'ok!\n'),
             ('a=[[1],[2]]; for [a[:],value] [[[3,4],9]]; print{a,value}; end',
@@ -1313,17 +1470,17 @@ class RegressionTests(unittest.TestCase):
 
     def test_interpolation_fields_evaluate_and_format_once_from_left_to_right(self):
         self.assert_output(
-            'a=[1,2]; n=0; fn change args; n+=1; a[0]=9; return n; end; '
-            'print{f"{a}|{change{}}|{a}|{change{}}"}; print{n}',
+            'a=[1,2]; n=[0]; fn change args; n[0]+=1; a[0]=9; return n[0]; end; '
+            'print{f"{a}|{change{}}|{a}|{change{}}"}; print{n[0]}',
             '[1, 2]|1|[9, 2]|2\n2\n',
         )
         evaluator = compile_program(
-            'n=0; fn fail args; return 1/0; end; fn later args; n+=1; return n; end; '
+            'n=[0]; fn fail args; return 1/0; end; fn later args; n[0]+=1; return n[0]; end; '
             'fn outer args; for i 1; return f"{fail{}} {later{}}"; end; end; outer{}'
         )
         with self.assertRaises(EvaluatorError):
             evaluator.eval_program()
-        self.assertEqual(evaluator.scope_stack[0]['n'], 0)
+        self.assertEqual(evaluator.scope_stack[0]['n'][0], 0)
         self.assertEqual(len(evaluator.scope_stack), 1)
         self.assertEqual(evaluator.func_depth, 0)
         self.assertEqual(evaluator.loop_depth, 0)
@@ -1403,7 +1560,7 @@ class RegressionTests(unittest.TestCase):
              '<anonymous fn at line 2>\n<anonymous fn at line 3>\n'),
             ('data Point [x,y]; P=Point; p=P{1,2}; data Point [z]; print{P,Point,p}',
              '<data Point [x, y]> <data Point [z]> Point{x=1, y=2}\n'),
-            ('fn f {x} return x; a=[f,len]; b=a*2; '
+            ('fn f {x} return x; a=[f,len]; b=[a[0],a[0],a[1],a[1]]; '
              'print{b,b[0]==f,b[2]==len,b[2]{"abc"}}',
              '[<fn f>, <fn f>, <builtin len>, <builtin len>] 1 1 3\n'),
         )
@@ -1552,10 +1709,10 @@ class RegressionTests(unittest.TestCase):
 
     def test_index_diagnostics_preserve_effects_and_use_the_current_failure_length(self):
         prefix = (
-            'n=0; g=[[1]]; '
-            'fn row args; n+=1; return 0; end; '
-            'fn col args; n+=10; return 9; end; '
-            'fn rhs args; n+=100; return 3; end\n'
+            'n=[0]; g=[[1]]; '
+            'fn row args; n[0]+=1; return 0; end; '
+            'fn col args; n[0]+=10; return 9; end; '
+            'fn rhs args; n[0]+=100; return 3; end\n'
         )
         for access in ('g[row{},col{}]', 'g[row{}][col{}]'):
             for suffix, expected in (('', 11), ('=rhs{}', 111), ('+=rhs{}', 11)):
@@ -1563,7 +1720,7 @@ class RegressionTests(unittest.TestCase):
                 evaluator = compile_program(code)
                 with self.subTest(code=code), self.assertRaises(EvaluatorError) as caught:
                     evaluator.eval_program()
-                self.assertEqual(evaluator.scope_stack[0]['n'], expected)
+                self.assertEqual(evaluator.scope_stack[0]['n'][0], expected)
                 self.assertIn('index 9 out of bounds at level 2 (length 1)', caught.exception.msg)
                 self.assertEqual(caught.exception.start, code.splitlines()[-1].index('col{}') + 1)
                 self.assertEqual(len(evaluator.scope_stack), 1)
@@ -1573,12 +1730,12 @@ class RegressionTests(unittest.TestCase):
             EvaluatorError, 'index 1 out of bounds at level 2 (length 0)', '1',
         )
         evaluator = compile_program(
-            'n=0; fn later args; n+=1; return 0; end; '
+            'n=[0]; fn later args; n[0]+=1; return 0; end; '
             'fn first args return 9; g=[[1]]; g[first{},later{}]'
         )
         with self.assertRaises(EvaluatorError):
             evaluator.eval_program()
-        self.assertEqual(evaluator.scope_stack[0]['n'], 0)
+        self.assertEqual(evaluator.scope_stack[0]['n'][0], 0)
         self.assert_diagnostic('g=[[1]]\ng[0,1/0]', EvaluatorError, 'division by zero', '/',
                                analyze=False)
 
@@ -1604,12 +1761,12 @@ class RegressionTests(unittest.TestCase):
                 '::2', analyze=analyze,
             )
         evaluator = compile_program(
-            'n=0; fn mark {v}; n+=v; return v; end; a=[1]; a["bad":mark{1}:mark{2}]',
+            'n=[0]; fn mark {v}; n[0]+=v; return v; end; a=[1]; a["bad":mark{1}:mark{2}]',
             analyze=False,
         )
         with self.assertRaises(EvaluatorError):
             evaluator.eval_program()
-        self.assertEqual(evaluator.scope_stack[0]['n'], 3)
+        self.assertEqual(evaluator.scope_stack[0]['n'][0], 3)
 
     def test_field_diagnostics_locate_the_failed_member_and_list_available_fields(self):
         prefix = 'data Box [child,value]; b=Box{Box{0,1},2}\n'
@@ -1743,20 +1900,20 @@ class RegressionTests(unittest.TestCase):
 
     def test_functional_builtins_snapshot_traversal_and_preserve_nested_references(self):
         self.assert_output(
-            'values=[1,2]; visits=[]; '
-            'fn change {x}; visits+=[x]; values[:]=[10,20,30]; return x; end; '
+            ('fn test_scope {}; '+('values=[1,2]; visits=[]; '
+            'fn change {x}; append{visits,x}; values[:]=[10,20,30]; return x; end; '
             'print{map{change,values},values,visits}; '
             'values=[1,2]; visits=[]; '
-            'fn keep {x}; visits+=[x]; values[:]=[]; return true; end; '
-            'print{filter{keep,values},values,visits}',
+            'fn keep {x}; append{visits,x}; values[:]=[]; return true; end; '
+            'print{filter{keep,values},values,visits}')+'; end; test_scope{}'),
             '[1, 2] [10, 20, 30] [1, 2]\n[1, 2] [] [1, 2]\n',
         )
         self.assert_output(
-            'a=[[1],[2]]; fn change {x}; x[0]+=10; return x; end; '
+            ('fn test_scope {}; '+('a=[[1],[2]]; fn change {x}; x[0]+=10; return x; end; '
             'b=map{change,a}; b[0][0]=99; c=filter{fn {x} return true,a}; '
             'c[1][0]=88; print{a,b,c}; '
             'initial=[]; result=reduce{fn {a,b} return a,[],initial}; '
-            'result[:]=[9]; print{initial}',
+            'result[:]=[9]; print{initial}')+'; end; test_scope{}'),
             '[[99], [88]] [[99], [88]] [[99], [88]]\n[9]\n',
         )
         for name, parameters in (
@@ -1766,8 +1923,8 @@ class RegressionTests(unittest.TestCase):
         ):
             with self.subTest(name=name):
                 self.assert_output(
-                    'value=1; fn change args; value="done"; return 1; end; '
-                    + name + '{' + parameters + ',[1,2]}; print{value+"!"}',
+                    ('fn test_scope {}; '+('value=1; fn change args; value="done"; return 1; end; '
+                    + name + '{' + parameters + ',[1,2]}; print{value+"!"}')+'; end; test_scope{}'),
                     'done!\n',
                 )
 
@@ -1790,13 +1947,13 @@ class RegressionTests(unittest.TestCase):
             ('map', '{x}'), ('filter', '{x}'), ('reduce', '{acc,x}'),
         ):
             code = (
-                'n=0; fn fail ' + signature + '; n+=1; return 1/x; end; '
+                'n=[0]; fn fail ' + signature + '; n[0]+=1; return 1/x; end; '
                 'fn outer args; for i 1; return ' + name + '{fail,[1,0,2]}; end; end; outer{}'
             )
             evaluator = compile_program(code)
             with self.subTest(name=name), self.assertRaises(EvaluatorError):
                 evaluator.eval_program()
-            self.assertEqual(evaluator.scope_stack[0]['n'], 1 if name == 'reduce' else 2)
+            self.assertEqual(evaluator.scope_stack[0]['n'][0], 1 if name == 'reduce' else 2)
             self.assertEqual(len(evaluator.scope_stack), 1)
             self.assertEqual(evaluator.func_depth, 0)
             self.assertEqual(evaluator.loop_depth, 0)
@@ -1856,11 +2013,11 @@ class RegressionTests(unittest.TestCase):
             '{2} frozen{2}\n',
         )
         evaluator = compile_program(
-            'n=0; fn mark {value}; n+=1; return value; end; '
+            'n=[0]; fn mark {value}; n[0]+=1; return value; end; '
             'fn run args return sum{mark{[1]},input=mark{[2]}}; run{}'
         )
         with self.assertRaises(EvaluatorError): evaluator.eval_program()
-        self.assertEqual(evaluator.scope_stack[0]['n'], 2)
+        self.assertEqual(evaluator.scope_stack[0]['n'][0], 2)
         self.assertEqual(len(evaluator.scope_stack), 1)
 
     def test_functional_builtins_accept_input_first_and_unambiguous_legacy_order(self):
@@ -1899,11 +2056,11 @@ class RegressionTests(unittest.TestCase):
 
     def test_sort_options_preserve_aliasing_stability_and_single_callback_evaluation(self):
         self.assert_output(
-            'a=[[2,"a"],[1,"b"],[2,"c"]]; alias=a; n=0; '
-            'fn key {row}; n+=1; return row[0]; end; '
-            'copy=sort{a,key=key}; print{copy,a,n}; '
+            'a=[[2,"a"],[1,"b"],[2,"c"]]; alias=a; n=[0]; '
+            'fn key {row}; n[0]+=1; return row[0]; end; '
+            'copy=sort{a,key=key}; print{copy,a,n[0]}; '
             'result=sort{input=a,key=key,reverse=true,in_place=true}; '
-            'result[0][1]="changed"; print{a,alias,n}',
+            'result[0][1]="changed"; print{a,alias,n[0]}',
             "[[1, 'b'], [2, 'a'], [2, 'c']] [[2, 'a'], [1, 'b'], [2, 'c']] 3\n"
             "[[2, 'changed'], [2, 'c'], [1, 'b']] [[2, 'changed'], [2, 'c'], [1, 'b']] 6\n",
         )
@@ -1962,18 +2119,18 @@ class RegressionTests(unittest.TestCase):
         ):
             with self.subTest(operation=operation):
                 self.assert_output(
-                    'value=1; fn change {x}; value="done"; return x; end; '
-                    + operation + '; print{value+"!"}', 'done!\n',
+                    ('fn test_scope {}; '+('value=1; fn change {x}; value="done"; return x; end; '
+                    + operation + '; print{value+"!"}')+'; end; test_scope{}'), 'done!\n',
                 )
         for operation in ('len{[1,0,2],where=fail}', 'sum{[1,0,2],transform=fail}',
                           'set{[1,0,2],transform=fail}', 'sort{[1,0,2],key=fail}'):
             evaluator = compile_program(
-                'n=0; fn fail {x}; n+=1; return 1/x; end; '
+                'n=[0]; fn fail {x}; n[0]+=1; return 1/x; end; '
                 'fn run args; for i 1; return '+operation+'; end; end; run{}'
             )
             with self.subTest(operation=operation), self.assertRaises(EvaluatorError):
                 evaluator.eval_program()
-            self.assertEqual(evaluator.scope_stack[0]['n'], 2)
+            self.assertEqual(evaluator.scope_stack[0]['n'][0], 2)
             self.assertEqual(len(evaluator.scope_stack), 1)
             self.assertEqual(evaluator.func_depth, 0)
             self.assertEqual(evaluator.loop_depth, 0)
@@ -2027,11 +2184,11 @@ class IORuntimeTests(unittest.TestCase):
 
     def test_eof_fallback_is_an_eager_argument_and_does_not_mask_stream_errors(self):
         evaluator, _ = self.run_code(
-            "n=0; fn fallback {}; n+=1; return 99; end; result=input{eof=fallback{}}",
+            "n=[0]; fn fallback {}; n[0]+=1; return 99; end; result=input{eof=fallback{}}",
             stdin="hello\n",
         )
         self.assertEqual(evaluator.scope_stack[0]["result"], "hello")
-        self.assertEqual(evaluator.scope_stack[0]["n"], 1)
+        self.assertEqual(evaluator.scope_stack[0]["n"][0], 1)
         evaluator = compile_program("input{eof=none}")
         with patch("builtins.input", side_effect=OSError(errno.EIO, "host-specific text")):
             with self.assertRaises(EvaluatorError) as caught:
@@ -2496,7 +2653,11 @@ class EditTests(unittest.TestCase):
                     f'{setup}; fn f {{}}; {statement}; end; e=edit f; f{{}}; end'
                 )
                 evaluator.eval_program()
-                self.assert_failed(evaluator, 'undeclared target')
+                if statement == 'outside=9':
+                    self.assertTrue(evaluator.scope_stack[0]['e'])
+                    self.assertEqual(len(evaluator.scope_stack[0]['e']), 0)
+                else:
+                    self.assert_failed(evaluator, 'undeclared target')
                 self.assertEqual(evaluator.scope_stack[0][name], expected)
 
     def test_interpolation_iteration_and_callback_reads_are_guarded(self):
@@ -3456,16 +3617,16 @@ class DistinctValueTests(unittest.TestCase):
 
     def test_none_is_a_supplied_argument_not_an_omitted_argument(self):
         v = self.evaluate(
-            'n=0; fn fallback {}; n+=1; return 7; end; '
+            'n=[0]; fn fallback {}; n[0]+=1; return 7; end; '
             'fn choose {value=fallback{}} return value; '
-            'a=choose{none}; b=choose{value=none}; before=n; c=choose{}; '
+            'a=choose{none}; b=choose{value=none}; before=n[0]; c=choose{}; '
             'fn required {value} return value; d=required{none}; '
             'found=get{dict{"key",none},"key",default=8}; '
             'initial=reduce{[],fn {a,b} return a+b,initial=none}'
         )
         for name in ('a', 'b', 'd', 'found', 'initial'):
             self.assertIsNone(v[name], name)
-        self.assertEqual((v['before'], v['n'], v['c']), (0, 1, 7))
+        self.assertEqual((v['before'], v['n'][0], v['c']), (0, 1, 7))
 
     def test_none_rejects_numeric_operations_indexes_bounds_and_flags(self):
         for expression in (
@@ -3481,12 +3642,12 @@ class DistinctValueTests(unittest.TestCase):
 
     def test_none_is_falsy_and_error_values_survive_fallbacks(self):
         v = self.evaluate(
-            'n=0; fn mark {}; n+=1; return 7; end; '
+            'n=[0]; fn mark {}; n[0]+=1; return 7; end; '
             'a=none && mark{}; b=none || mark{}; failure=error{"keep"}; '
             'c=failure || mark{}; absent=!none; if none; n=99; end'
         )
         self.assertIsNone(v['a'])
-        self.assertEqual((v['n'], v['b'], v['absent']), (1, 7, True))
+        self.assertEqual((v['n'][0], v['b'], v['absent']), (1, 7, True))
         self.assertIs(v['c'], v['failure'])
 
     def test_users_can_construct_return_and_compare_errors(self):
