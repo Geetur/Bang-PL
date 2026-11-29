@@ -119,6 +119,7 @@ from bang.runtime.evaluator_nodes import (
     EditContext,
     EditGraph,
     EditRevision,
+    EditScope,
     RuntimeEdit,
     RuntimeEditError,
     RuntimeEditReceipt,
@@ -1617,7 +1618,8 @@ class Evaluator:
         closure = callee.closure
         if self._edit_context is not None:
             closure = [self._edit_context.scope(scope) for scope in closure]
-            self._edit_context.locals.add(id(frame))
+            frame = EditScope(frame)
+            self._edit_context.locals[id(frame)] = frame
         self.scope_stack = list(closure) + [frame]
         self.loop_depth = 0
         self.func_depth += 1
@@ -1677,10 +1679,10 @@ class Evaluator:
         return _run_steps(self._call_steps(callee, args, meta_data, keyword_names))
 
     def _push_scope(self):
-        frame = {}
+        frame = {} if self._edit_context is None else EditScope()
         self.scope_stack.append(frame)
         if self._edit_context is not None:
-            self._edit_context.locals.add(id(frame))
+            self._edit_context.locals[id(frame)] = frame
         return frame
 
     def _truth(self, value):
@@ -1943,7 +1945,8 @@ class Evaluator:
                 pending.append((value, result, "function"))
                 created.append((result, None))
                 return result
-            kind = edit_kind(value)
+            local_scope = context.locals.get(id(value), EDIT_ABSENT) is value
+            kind = "mapping" if local_scope else edit_kind(value)
             if kind is None:
                 return value
             if kind == "frozen":
@@ -1956,7 +1959,7 @@ class Evaluator:
             )
             memo[id(value)] = result
             pending.append((value, result, kind))
-            created.append((result, "scope" if id(value) in context.locals else kind))
+            created.append((result, "scope" if local_scope else kind))
             return result
 
         # Discover reachable fresh nodes first, then fill them after all shells exist.

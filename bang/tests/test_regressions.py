@@ -2767,6 +2767,28 @@ class EditTests(unittest.TestCase):
                 self.assertEqual(v['result'], expected)
                 self.assertEqual(v['a'], start)
 
+    def test_temporary_scope_collection_cannot_reclassify_new_payloads(self):
+        # Short-lived named closures create collectable frame cycles. Their
+        # addresses can be reused by arrays/maps allocated later in the edit.
+        for trial in range(8):
+            with self.subTest(trial=trial):
+                _, v = self.evaluate(
+                    'box=[none,none,none]; '
+                    'fn make {x}; fn inner {} return x; return inner; end; '
+                    'e=edit box; for i 1000; make{i}; end; '
+                    'box[0]=range{80}; box[1]=dict{"message","preserved","nested",[1,2,3]}; '
+                    'box[2]=make{40}; end; assert{e.ok}; '
+                    'view=preview{e}; r=apply{e}; escaped=box[2]{}; '
+                    'applied=array{box[0]}; mapping=box[1]; u=undo{r.receipt}'
+                )
+                self.assertTrue(v['r'])
+                self.assertTrue(v['u'])
+                self.assertEqual(v['box'], [None, None, None])
+                self.assertEqual(v['applied'], list(range(80)))
+                self.assertEqual(v['mapping'], {'message': 'preserved', 'nested': [1, 2, 3]})
+                self.assertEqual(v['view'][1], v['mapping'])
+                self.assertEqual(v['escaped'], 40)
+
 
 class DistinctValueTests(unittest.TestCase):
     def evaluate(self, code, *, analyze=True):

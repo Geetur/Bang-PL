@@ -1,6 +1,7 @@
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
+from weakref import WeakValueDictionary
 
 from bang.parsing.parser_nodes import BlockNode, ParameterNode
 
@@ -553,13 +554,22 @@ class RuntimeEditResult:
         ]
 
 
+class EditScope(dict):
+    """Weak-referenceable staging frame; ordinary dictionaries are not weakrefable."""
+
+    __slots__ = ("__weakref__",)
+
+
 class EditContext:
     def __init__(self, owner, graph, allowed, bindings, metadata):
         self.owner, self.graph, self.metadata = owner, graph, metadata
         self.allowed, self.bindings = set(allowed), set(bindings)
         self.copies, self.resolve = graph.clone()
         self.reverse = {id(value): anchor for anchor, value in self.copies.items()}
-        self.locals = set()
+        # A bare id set outlives dead frames, whose addresses can be recycled
+        # for list/map payloads. Track actual live frames without retaining
+        # every temporary call frame and its arguments until staging ends.
+        self.locals = WeakValueDictionary()
         self.functions = set()
         self.reads, self.writes = set(), set()
         self.dependencies, self.locations = {}, {}
@@ -572,7 +582,7 @@ class EditContext:
             self.owner._error("edit staging exceeds its instruction limit", self.metadata)
 
     def scope(self, frame):
-        if id(frame) in self.locals or id(frame) in self.reverse:
+        if self.locals.get(id(frame)) is frame or id(frame) in self.reverse:
             return frame
         anchor = self.owner._edit_anchor(frame, "scope")
         if anchor not in self.copies:
