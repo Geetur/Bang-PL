@@ -177,6 +177,13 @@ def infer_builtin(checker, root, name, arguments):
         if callback in options and not bound.uncertain_order:
             if type(options[callback]) not in CALLABLES + (DynamicType,):
                 checker._error(f"{name} option '{callback}' must be callable", root)
+    if name in ("apply", "undo"):
+        checker._invalidate_call_facts()
+        return DynamicType()
+    if name in ("compose", "inverse", "preview"):
+        return DynamicType()
+    if name in ("changes", "conflicts"):
+        return ArrayType(None)
     check_collection_helpers(checker, root, name, options)
     check_text_helpers(checker, root, name, options)
     for option in ("sep", "end") if name == "print" else ():

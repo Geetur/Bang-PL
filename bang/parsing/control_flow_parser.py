@@ -4,6 +4,7 @@ from bang.parsing.expression_parser import ParserError
 from bang.parsing.parser_nodes import (
     ELIF_NODE_CLASS,
     ELSE_NODE_CLASS,
+    EDIT_NODE_CLASS,
     END_NODE_CLASS,
     FOR_NODE_CLASS,
     FUNCTION_NODE_CLASS,
@@ -30,6 +31,7 @@ class ControlFlowParser:
         FOR_NODE_CLASS,
         WHILE_NODE_CLASS,
         FUNCTION_NODE_CLASS,
+        EDIT_NODE_CLASS,
     )
 
     DEPENDANT_NODES = (ELIF_NODE_CLASS, ELSE_NODE_CLASS)
@@ -38,6 +40,7 @@ class ControlFlowParser:
         FOR_NODE_CLASS: "for",
         WHILE_NODE_CLASS: "while",
         FUNCTION_NODE_CLASS: "fn",
+        EDIT_NODE_CLASS: "edit",
     }
 
     def __init__(self, file, expression_nodes):
@@ -83,6 +86,9 @@ class ControlFlowParser:
                 continue
 
             if type_node in cls.CONTROL_FLOW_NODES:
+                if type_node is EDIT_NODE_CLASS and node.return_result:
+                    if not any(type(owner) is cls.FUNCTION_NODE_CLASS for owner, _ in stack):
+                        raise self._error(node, "'return edit' is only valid inside a function")
                 if len(stack) >= self.MAX_BLOCK_DEPTH:
                     raise self._error(
                         node,
@@ -95,10 +101,14 @@ class ControlFlowParser:
                 if not stack:
                     raise self._error(node, "'end' has no matching open block")
                 node, _ = stack.pop()
-            elif type_node is cls.RETURN_NODE_CLASS and not any(
-                type(owner) is cls.FUNCTION_NODE_CLASS for owner, _ in stack
-            ):
-                raise self._error(node, "'return' is only valid inside a function")
+            elif type_node is cls.RETURN_NODE_CLASS:
+                nearest = next(
+                    (type(owner) for owner, _ in reversed(stack)
+                     if type(owner) in (cls.FUNCTION_NODE_CLASS, EDIT_NODE_CLASS)), None
+                )
+                if nearest is not cls.FUNCTION_NODE_CLASS:
+                    raise self._error(node, "'return' cannot leave an edit block" if nearest
+                                      else "'return' is only valid inside a function")
 
             if stack:
                 stack[-1][1].block.append(node)

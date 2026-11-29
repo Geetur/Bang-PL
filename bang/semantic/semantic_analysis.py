@@ -77,6 +77,7 @@ from bang.parsing.parser_nodes import (
     CALL_NODE_CLASS,
     CONTINUE_NODE_CLASS,
     DATA_CLASS_NODE_CLASS,
+    EDIT_NODE_CLASS,
     ELIF_NODE_CLASS,
     ELSE_NODE_CLASS,
     END_NODE_CLASS,
@@ -345,12 +346,14 @@ class SemanticAnalysis:
             self.FUNCTION_NODE_CLASS: self.walk_function,
             self.CALL_NODE_CLASS: self.walk_expression,
             self.DATA_CLASS_NODE_CLASS: self.walk_dataclass,
+            EDIT_NODE_CLASS: self.walk_edit,
         }
 
         # we need to know the loop depth for the break/continue etc constructs
         # because if we see a break outside of a loop for example we can throw an error
         self.loop_depth = 0
         self.func_depth = 0
+        self.edit_depth = 0
 
     def walk_program(self):
         for construct in self.roots:
@@ -376,6 +379,32 @@ class SemanticAnalysis:
     def walk_function(self, root):
         self._function_type(root, binding_name=root.name)
 
+    def walk_edit(self, root):
+        if self.edit_depth:
+            self._error(
+                "nested edit blocks are not allowed; stage a successor with 'edit previous'", root
+            )
+        for target in root.roots:
+            self.walk_expression(target.root_expr)
+        saved_scopes, saved_loop = self.scope_stack, self.loop_depth
+        self.scope_stack = [
+            {name: self.DYNAMIC_TYPE_CLASS() for name in scope} for scope in saved_scopes
+        ] + [{}]
+        self.loop_depth = 0
+        self.edit_depth += 1
+        try:
+            self.walk_block(root.body)
+        finally:
+            self.scope_stack, self.loop_depth = saved_scopes, saved_loop
+            self.edit_depth -= 1
+        if root.return_result:
+            if not self.func_depth:
+                self._error("'return edit' is only valid inside a function", root)
+        elif root.left_hand is not None:
+            self._walk_assignment(
+                root.left_hand, root.op, root, self.DYNAMIC_TYPE_CLASS
+            )
+
     def _function_type(self, root, *, binding_name=None):
         parameters = root.parameters
         signature = (
@@ -390,6 +419,7 @@ class SemanticAnalysis:
             self.initalize_var(binding_name, function_type)
         saved_scopes = self.scope_stack
         saved_loop_depth = self.loop_depth
+        saved_edit_depth = self.edit_depth
         parameter_names = set() if parameters is None else {p.name for p in parameters}
         if root.arg_list_name is not None:
             parameter_names.add(root.arg_list_name)
@@ -398,6 +428,7 @@ class SemanticAnalysis:
             for scope in saved_scopes
         ] + [{}]
         self.loop_depth = 0
+        self.edit_depth = 0
         self.func_depth += 1
         try:
             if root.arg_list_name is not None:
@@ -411,6 +442,7 @@ class SemanticAnalysis:
         finally:
             self.scope_stack = saved_scopes
             self.loop_depth = saved_loop_depth
+            self.edit_depth = saved_edit_depth
             self.func_depth -= 1
         return function_type
 

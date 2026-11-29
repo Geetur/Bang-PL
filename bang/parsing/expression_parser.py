@@ -19,6 +19,7 @@ from bang.lexing.lexer_tokens import (
     T_DATA_ENUM_VAL,
     T_DOT_ENUM_VAL,
     T_DSLASH_ENUM_VAL,
+    T_EDIT_ENUM_VAL,
     T_ELIF_ENUM_VAL,
     T_ELSE_ENUM_VAL,
     T_END_ENUM_VAL,
@@ -69,6 +70,7 @@ from bang.parsing.parser_nodes import (
     CALL_NODE_CLASS,
     CONTINUE_NODE_CLASS,
     DATA_CLASS_NODE_CLASS,
+    EDIT_NODE_CLASS,
     ELIF_NODE_CLASS,
     ELSE_NODE_CLASS,
     END_NODE_CLASS,
@@ -523,6 +525,16 @@ class ExpressionParser:
             first = line[0]
             first_type_id = first.type_enum_id
 
+            if first_type_id == T_EDIT_ENUM_VAL:
+                self.handle_edit(line)
+                continue
+            if (
+                first_type_id == self.T_RETURN_ENUM_VAL
+                and len(line) > 1 and line[1].type_enum_id == T_EDIT_ENUM_VAL
+            ):
+                self.handle_edit(line[1:], return_result=True)
+                continue
+
             # keyword constructs must start the line, so check only first token
             if first_type_id in (self.T_IF_ENUM_VAL, self.T_ELIF_ENUM_VAL, self.T_ELSE_ENUM_VAL):
                 self.handle_if_else_condition(line_idx)
@@ -578,6 +590,17 @@ class ExpressionParser:
                         )
                     assignment = index
             if assignment is not None:
+                if (
+                    assignment + 1 < len(line)
+                    and line[assignment + 1].type_enum_id == T_EDIT_ENUM_VAL
+                ):
+                    left = self.shunting_yard_algo(TokenSpan(line, 0, assignment)).root_expr
+                    self._validate_assignment_target(left, line[assignment])
+                    self.handle_edit(
+                        TokenSpan(line, assignment + 1), left=left,
+                        op=line[assignment].type_enum_id,
+                    )
+                    continue
                 self.handle_assignments(TokenSpan(line), assignment)
                 continue
             expr = self.shunting_yard_algo(line)
@@ -585,6 +608,25 @@ class ExpressionParser:
                 self.post_SYA.append(expr)
 
         return self.post_SYA
+
+    def handle_edit(self, line, *, left=None, op=None, return_result=False):
+        token = line[0]
+        if len(line) == 1:
+            self._syntax_error("edit requires at least one target", token)
+        roots = []
+        start, depth = 1, 0
+        for index in range(1, len(line) + 1):
+            typ = line[index].type_enum_id if index < len(line) else self.T_COMMA_ENUM_VAL
+            if typ in (self.T_LPAREN_ENUM_VAL, self.T_LBRACKET_ENUM_VAL, self.T_LBRACE_ENUM_VAL):
+                depth += 1
+            elif typ in (self.T_RPAREN_ENUM_VAL, self.T_RBRACKET_ENUM_VAL, self.T_RBRACE_ENUM_VAL):
+                depth -= 1
+            if typ == self.T_COMMA_ENUM_VAL and depth == 0:
+                if start == index:
+                    self._syntax_error("edit target list contains an empty target", token)
+                roots.append(self._located_expression(TokenSpan(line, start, index)))
+                start = index + 1
+        self.post_SYA.append(EDIT_NODE_CLASS(roots, token, left, op, return_result))
 
     def handle_if_else_condition(self, line_idx):
         line = self.post_split[line_idx]
@@ -1281,6 +1323,10 @@ class ExpressionParser:
         while tok_idx < line_len:
             tok = line[tok_idx]
             tok_type_id = tok.type_enum_id
+            # A member name is contextual: receipt.edit names a field, not a block.
+            if (tok_type_id == T_EDIT_ENUM_VAL and tok_idx
+                    and line[tok_idx - 1].type_enum_id == self.T_DOT_ENUM_VAL):
+                tok_type_id = self.T_IDENT_ENUM_VAL
 
             if expect_operand and self.IS_BIN2UN[tok_type_id]:
                 tok_type_id = self.BINARY_TO_UNARY_OP[tok_type_id]

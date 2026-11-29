@@ -2,9 +2,11 @@
 
 import contextlib
 import errno
+import gc
 import io
 import json
 import os
+import random
 import re
 import subprocess
 import sys
@@ -2023,6 +2025,573 @@ class IORuntimeTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 2)
                 self.assertIn("positive integer", result.stderr)
                 self.assertNotIn("Traceback", result.stderr)
+
+
+class EditTests(unittest.TestCase):
+    def evaluate(self, code, **options):
+        evaluator = compile_program(code, **options)
+        evaluator.eval_program()
+        self.assertEqual((len(evaluator.scope_stack), evaluator.func_depth, evaluator.loop_depth),
+                         (1, 0, 0))
+        self.assertIsNone(evaluator._edit_context)
+        return evaluator, evaluator.scope_stack[0]
+
+    def test_stage_preview_apply_undo_and_redo(self):
+        _, values = self.evaluate(
+            'a=[1,2]; alias=a; e=edit a; a[0]=9; end; '
+            'original=array{a}; old=e.before; new=preview{e}; new[0]=77; '
+            'r=apply{e}; applied=array{a}; again=apply{e}; '
+            'u=undo{r.receipt}; restored=array{a}; redo=undo{u.receipt}; '
+            'same=r.receipt.edit==e; summary=changes{e}; summary[0].after=88'
+        )
+        self.assertEqual(values['original'], [1, 2])
+        self.assertEqual(values['old'], [1, 2])
+        self.assertEqual(values['applied'], [9, 2])
+        self.assertEqual(values['restored'], [1, 2])
+        self.assertIs(values['a'], values['alias'])
+        self.assertEqual(values['a'], [9, 2])
+        self.assertTrue(values['r'])
+        self.assertFalse(values['again'])
+        self.assertTrue(values['redo'])
+        self.assertTrue(values['same'])
+        self.assertEqual(values['e'].change_values()[0].fields['after'], 9)
+
+    def test_preview_preserves_aliases_cycles_and_is_detached(self):
+        _, v = self.evaluate(
+            'a=[0,1]; a[0]=a; alias=a; e=edit a; a[1]=8; end; '
+            'before=e.before; after=e.after; after[1]=99; r=apply{e}'
+        )
+        self.assertIs(v['before'][0], v['before'])
+        self.assertEqual(v['before'][1], 1)
+        self.assertIs(v['after'][0], v['after'])
+        self.assertIs(v['a'][0], v['a'])
+        self.assertIs(v['a'], v['alias'])
+        self.assertEqual(v['a'][1], 8)
+
+    def test_root_binding_replacement_and_multiple_targets(self):
+        _, v = self.evaluate(
+            'a=[1]; alias=a; n=2; e=edit a,n; a=[9]; n=7; end; '
+            'r=apply{e}; changed=array{a}; u=undo{r.receipt}'
+        )
+        self.assertEqual(v['changed'], [9])
+        self.assertIs(v['a'], v['alias'])
+        self.assertEqual(v['n'], 2)
+        self.assertEqual(v['e'].before.preview(v['e'].roots), [[1], 2])
+        self.assertTrue(v['u'])
+
+    def test_array_and_record_independent_writes_merge(self):
+        for setup, root, first, second, expected in (
+            ('a=[0,0]', 'a', 'a[0]=1', 'a[-1]=2', [1, 2]),
+            ('data P [x,y]; a=P{0,0}', 'a', 'a.x=1', 'a.y=2', {'x': 1, 'y': 2}),
+            ('a=dict{"x",0,"y",0}', 'a', 'a["x"]=1', 'a["y"]=2', {'x': 1, 'y': 2}),
+        ):
+            with self.subTest(setup=setup):
+                _, v = self.evaluate(
+                    f'{setup}; x=edit {root}; {first}; end; y=edit {root}; {second}; end; '
+                    'both=x+y; reverse=y+x; same=both==reverse; included=x<=both; '
+                    'issues=conflicts{x,y}; r=apply{both}'
+                )
+                actual = v['a'].fields if hasattr(v['a'], 'fields') else v['a']
+                self.assertEqual(actual, expected)
+                self.assertTrue(v['same'])
+                self.assertTrue(v['included'])
+                self.assertEqual(v['issues'], [])
+                self.assertTrue(v['r'])
+
+    def test_identical_writes_deduplicate_and_subtraction_keeps_guards(self):
+        _, v = self.evaluate(
+            'data P [x,y]; p=P{0,0}; x=edit p; p.x=1; end; '
+            'same=edit p; p.x=1; end; y=edit p; p.y=2; end; '
+            'both=x+y; equal=x==same; identity=(x+same)==x; '
+            'rest=both-x; count=len{rest}; r=apply{rest}'
+        )
+        self.assertTrue(v['equal'])
+        self.assertTrue(v['identity'])
+        self.assertEqual(v['count'], 1)
+        self.assertEqual(v['p'].fields, {'x': 0, 'y': 2})
+        self.assertTrue(v['r'])
+
+    def test_write_write_and_read_write_conflicts_are_structured(self):
+        for second in ('p.x=2', 'p.y=p.x+1'):
+            with self.subTest(second=second):
+                _, v = self.evaluate(
+                    f'data P [x,y]; p=P{{0,0}}; a=edit p; p.x=1; end; '
+                    f'b=edit p; {second}; end; issues=conflicts{{a,b}}'
+                )
+                kinds = {row.fields['kind'] for row in v['issues']}
+                self.assertIn('write_write' if second == 'p.x=2' else 'read_write', kinds)
+                self.assertEqual(v['p'].fields, {'x': 0, 'y': 0})
+
+    def test_conflicting_merge_and_dependent_subtraction_raise_cleanly(self):
+        for code in (
+            'data P [x]; p=P{0}; a=edit p; p.x=1; end; b=edit p; p.x=2; end; c=a+b',
+            'data P [x,y]; p=P{0,0}; a=edit p; p.x=1; end; '
+            'b=edit a; p.y=p.x+1; end; c=compose{a,b}; rest=c-a',
+        ):
+            with self.subTest(code=code):
+                evaluator = compile_program(code)
+                with self.assertRaises(EvaluatorError):
+                    evaluator.eval_program()
+                self.assertEqual(evaluator.scope_stack[0]['p'].fields['x'], 0)
+
+    def test_stale_values_and_aba_do_not_apply(self):
+        for mutation in ('a[0]=7', 'a[0]=7; a[0]=1', 'a[:]=[1,2]', 'sort{a,in_place=true}'):
+            with self.subTest(mutation=mutation):
+                _, v = self.evaluate(
+                    f'a=[1,2]; e=edit a; a[0]=5; end; {mutation}; '
+                    'before=array{a}; r=apply{e}; after=array{a}; issues=conflicts{e}'
+                )
+                self.assertFalse(v['r'])
+                self.assertEqual(v['before'], v['after'])
+                self.assertTrue(v['issues'])
+                self.assertEqual(v['issues'][0].fields['kind'], 'stale')
+
+    def test_stale_read_dependency_and_checked_undo(self):
+        _, v = self.evaluate(
+            'a=[1,2]; e=edit a; a[0]=a[1]+1; end; a[1]=8; stale=apply{e}; '
+            'fresh=edit a; a[0]=9; end; r=apply{fresh}; a[0]=10; '
+            'u=undo{r.receipt}; current=array{a}'
+        )
+        self.assertFalse(v['stale'])
+        self.assertFalse(v['u'])
+        self.assertEqual(v['current'], [10, 8])
+
+    def test_undo_preserves_unrelated_field_changes(self):
+        _, v = self.evaluate(
+            'data P [x,y]; p=P{0,0}; e=edit p; p.x=1; end; '
+            'r=apply{e}; p.y=7; u=undo{r.receipt}'
+        )
+        self.assertTrue(v['u'])
+        self.assertEqual(v['p'].fields, {'x': 0, 'y': 7})
+
+    def test_undo_validates_removed_payloads_before_restoring_them(self):
+        _, v = self.evaluate(
+            'old=[1]; box=[old]; e=edit box; box[0]=[2]; end; '
+            'r=apply{e}; old[0]=9; u=undo{r.receipt}'
+        )
+        self.assertFalse(v['u'])
+        self.assertEqual(v['box'], [[2]])
+
+    def test_large_point_edit_inverse_does_not_create_cross_dependencies(self):
+        _, v = self.evaluate(
+            'a=range{500}; e=edit a; for i 500; a[i]=i+1; end; end; '
+            'r=apply{e}; reverse=inverse{r.receipt}; u=apply{reverse}'
+        )
+        self.assertTrue(v['r'])
+        self.assertTrue(v['u'])
+        self.assertEqual(v['a'], list(range(500)))
+        self.assertLess(sum(map(len, v['reverse'].dependencies.values())), 2000)
+
+    def test_structural_edits_conflict_conservatively(self):
+        for statement in ('a[:]=[3,4,5]', 'a[::2]=[4]', 'sort{a,in_place=true}'):
+            with self.subTest(statement=statement):
+                _, v = self.evaluate(
+                    f'a=[2,1]; x=edit a; {statement}; end; '
+                    'y=edit a; a[1]=8; end; issues=conflicts{x,y}; count=len{x}'
+                )
+                self.assertTrue(v['issues'])
+                self.assertEqual(v['count'], 1)
+                self.assertEqual(v['a'], [2, 1])
+
+    def test_successor_composition_and_associativity(self):
+        _, v = self.evaluate(
+            'data P [x,y,z]; p=P{0,0,0}; a=edit p; p.x=1; end; '
+            'b=edit a; p.y=p.x+1; end; c=edit b; p.z=p.y+1; end; '
+            'early=apply{b}; u=compose{compose{a,b},c}; v=compose{a,compose{b,c}}; '
+            'same=u==v; issues=conflicts{a,b,sequential=true}; r=apply{u}'
+        )
+        self.assertFalse(v['early'])
+        self.assertTrue(v['same'])
+        self.assertEqual(v['issues'], [])
+        self.assertTrue(v['r'])
+        self.assertEqual(v['p'].fields, {'x': 1, 'y': 2, 'z': 3})
+
+    def test_successor_can_apply_after_predecessor(self):
+        _, v = self.evaluate(
+            'a=[1]; first=edit a; a[0]+=2; end; '
+            'next=edit first; a[0]*=3; end; r=apply{first}; s=apply{next}'
+        )
+        self.assertTrue(v['r'])
+        self.assertTrue(v['s'])
+        self.assertEqual(v['a'], [9])
+
+    def test_successor_requires_even_unread_predecessor_writes(self):
+        _, v = self.evaluate(
+            'a=[0,0]; first=edit a; a[0]=1; end; '
+            'next=edit first; a[1]=2; end; early=apply{next}; '
+            'r=apply{first}; s=apply{next}'
+        )
+        self.assertFalse(v['early'])
+        self.assertTrue(v['r'])
+        self.assertTrue(v['s'])
+        self.assertEqual(v['a'], [1, 2])
+
+    def test_array_successor_composes_structural_and_point_writes(self):
+        for first, second, expected in (
+            ('a[:]=[4,5,6]', 'a[1]=9', [4, 9, 6]),
+            ('a[0]=4', 'a[:]=[a[0],9,8]', [4, 9, 8]),
+            ('a[:]=[4,5,6]', 'a[:]=[a[2],a[0]]', [6, 4]),
+        ):
+            with self.subTest(first=first):
+                _, v = self.evaluate(
+                    f'a=[1,2]; x=edit a; {first}; end; y=edit x; {second}; end; '
+                    'z=compose{x,y}; r=apply{z}; applied=array{a}; u=undo{r.receipt}'
+                )
+                self.assertTrue(v['r'])
+                self.assertEqual(v['applied'], expected)
+                self.assertTrue(v['u'])
+                self.assertEqual(v['a'], [1, 2])
+
+    def test_effects_through_aliases_callbacks_and_root_selectors_are_blocked(self):
+        for operation in ('print{1}', 'input{}', 'read{}', 'write{"unused","x"}',
+                          'alias{1}', 'map{[1],fn {x} return alias{x}}'):
+            with self.subTest(operation=operation):
+                evaluator = compile_program(f'a=[0]; alias=print; e=edit a; {operation}; end')
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output), self.assertRaisesRegex(EvaluatorError, 'not allowed'):
+                    evaluator.eval_program()
+                self.assertEqual(output.getvalue(), '')
+                self.assertEqual(evaluator.scope_stack[0]['a'], [0])
+                self.assertIsNone(evaluator._edit_context)
+                self.assertEqual(len(evaluator.scope_stack), 1)
+        evaluator = compile_program('a=[0]; fn bad {}; a[0]=9; return a; end; e=edit bad{}; end')
+        with self.assertRaisesRegex(EvaluatorError, 'undeclared target'):
+            evaluator.eval_program()
+        self.assertEqual(evaluator.scope_stack[0]['a'], [0])
+
+    def test_external_mutation_rejected_even_through_aliases(self):
+        for statement in ('other[0]=9', 'alias[0]=9', 'helper{}'):
+            with self.subTest(statement=statement):
+                evaluator = compile_program(
+                    'a=[0]; other=[1]; alias=other; fn helper {}; other[0]=9; end; '
+                    f'e=edit a; a[0]=2; {statement}; end'
+                )
+                with self.assertRaisesRegex(EvaluatorError, 'undeclared target'):
+                    evaluator.eval_program()
+                self.assertEqual(evaluator.scope_stack[0]['a'], [0])
+                self.assertEqual(evaluator.scope_stack[0]['other'], [1])
+
+    def test_helper_closures_see_staged_data_and_private_state(self):
+        _, v = self.evaluate(
+            'a=[1]; fn twice {} return a[0]*2; e=edit a; a[0]=3; a[0]=twice{}; end; '
+            'fn make {}; n=0; fn increment {}; n+=1; return n; end; return increment; end; '
+            'counter=make{}; c=edit counter; counter{}; end; '
+            'r=apply{e}; s=apply{c}; count=counter{}'
+        )
+        self.assertEqual(v['a'], [6])
+        self.assertTrue(v['s'])
+        self.assertEqual(v['count'], 2)
+
+    def test_function_root_does_not_grant_write_access_to_globals(self):
+        for setup, statement, name, expected in (
+            ('outside=0', 'outside=9', 'outside', 0),
+            ('outside=[0]', 'outside[0]=9', 'outside', [0]),
+        ):
+            with self.subTest(statement=statement):
+                evaluator = compile_program(
+                    f'{setup}; fn f {{}}; {statement}; end; e=edit f; f{{}}; end'
+                )
+                with self.assertRaisesRegex(EvaluatorError, 'undeclared target'):
+                    evaluator.eval_program()
+                self.assertEqual(evaluator.scope_stack[0][name], expected)
+
+    def test_interpolation_iteration_and_callback_reads_are_guarded(self):
+        for statement in (
+            'target[0]=f"{source}"',
+            'for item source; target[0]+=item; end',
+            'target[0]=sum{source}',
+            'target[0]=map{source,fn {item} return item*2}',
+        ):
+            with self.subTest(statement=statement):
+                _, v = self.evaluate(
+                    f'target=[0]; source=[1,2]; e=edit target; {statement}; end; '
+                    'source[1]=3; r=apply{e}'
+                )
+                self.assertFalse(v['r'])
+                self.assertEqual(v['target'], [0])
+
+    def test_edit_equality_and_subset_ignore_root_presentation_order(self):
+        _, v = self.evaluate(
+            'a=0; b=0; x=edit a,b; a=1; b=1; end; '
+            'y=edit b,a; a=1; b=1; end; same=x==y; included=x<=y && y<=x'
+        )
+        self.assertTrue(v['same'])
+        self.assertTrue(v['included'])
+
+    def test_capabilities_are_readonly_and_runtime_owned(self):
+        for destination in ('e.count', 'r.ok', 'r.receipt.edit'):
+            with self.subTest(destination=destination):
+                evaluator = compile_program(
+                    f'a=[0]; e=edit a; a[0]=1; end; r=apply{{e}}; {destination}=0'
+                )
+                with self.assertRaisesRegex(EvaluatorError, 'read-only'):
+                    evaluator.eval_program()
+        first, v = self.evaluate('a=[0]; e=edit a; a[0]=1; end')
+        second = compile_program('0')
+        with self.assertRaisesRegex(EvaluatorError, 'this runtime'):
+            second._apply_edit(v['e'], first.roots[-1].meta_data)
+
+    def test_effects_in_defaults_and_live_queries_are_blocked(self):
+        for operation in ('f{}', 'apply{prior}', 'undo{receipt}', 'conflicts{prior}'):
+            with self.subTest(operation=operation):
+                evaluator = compile_program(
+                    'a=[0]; prior=edit a; a[0]=1; end; receipt=apply{prior}.receipt; '
+                    'fn f {x=print{1}} return x; '
+                    f'e=edit a; {operation}; end'
+                )
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output), self.assertRaises(EvaluatorError):
+                    evaluator.eval_program()
+                self.assertEqual(output.getvalue(), '')
+                self.assertEqual(evaluator.scope_stack[0]['a'], [1])
+
+    def test_bare_edits_discard_changes_and_pure_selectors_can_find_targets(self):
+        _, v = self.evaluate(
+            'a=[0]; edit a; a[0]=7; end; fn choose {} return a; '
+            'e=edit choose{}; a[0]=3; end; r=apply{e}'
+        )
+        self.assertTrue(v['r'])
+        self.assertEqual(v['a'], [3])
+
+    def test_staging_interruption_restores_scopes_and_data(self):
+        evaluator = compile_program('a=[0]; e=edit a; a[0]=1; end')
+        with patch.object(evaluator, '_finish_edit', side_effect=KeyboardInterrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                evaluator.eval_program()
+        self.assertEqual(evaluator.scope_stack[0]['a'], [0])
+        self.assertEqual((len(evaluator.scope_stack), evaluator.func_depth, evaluator.loop_depth),
+                         (1, 0, 0))
+        self.assertIsNone(evaluator._edit_context)
+
+    def test_change_locations_are_the_assignment_locations(self):
+        _, v = self.evaluate('a=0\ne=edit a\na=1\nend\nrows=changes{e}')
+        self.assertEqual(v['rows'][0].fields['line'], 3)
+        self.assertEqual(v['rows'][0].fields['column'], 1)
+
+    def test_invalid_edit_syntax_is_diagnosed(self):
+        for code in ('edit', 'edit ,', 'a=[0]; edit a,; end', 'a=[0]; edit a',
+                     'a=[0]; e=edit a; else; end', 'a=[0]; return edit a; end'):
+            with self.subTest(code=code):
+                with self.assertRaises(Exception) as failure:
+                    compile_program(code)
+                self.assertIn(type(failure.exception).__name__, ('ParserError', 'SemanticError'))
+
+    def test_new_closure_payloads_are_rewired_and_guarded(self):
+        _, v = self.evaluate(
+            'box=[0]; e=edit box; private=10; fn f {}; private+=1; return private; end; '
+            'box[0]=f; end; r=apply{e}; first=box[0]{}; second=box[0]{}; u=undo{r.receipt}'
+        )
+        self.assertEqual((v['first'], v['second']), (11, 12))
+        self.assertFalse(v['u'])
+
+    def test_new_nested_payload_and_mutable_dictionary_keys(self):
+        _, v = self.evaluate(
+            'data Key [n]; k=Key{1}; d=dict{k,[0]}; e=edit d; '
+            'd[k]=[d[k],d[k]]; k.n=2; end; r=apply{e}; p=e.after'
+        )
+        self.assertTrue(v['r'])
+        self.assertEqual(v['k'].fields['n'], 2)
+        self.assertIs(v['d'][v['k']][0], v['d'][v['k']][1])
+        self.assertEqual(next(iter(v['p'])).fields['n'], 2)
+
+    def test_equal_numeric_mapping_keys_share_one_location(self):
+        _, v = self.evaluate(
+            'd=dict{false,1}; a=edit d; d[0]=3; end; '
+            'b=edit d; d[none]=4; end; issues=conflicts{a,b}; r=apply{a}'
+        )
+        self.assertTrue(v['issues'])
+        self.assertTrue(v['r'])
+        self.assertEqual(v['d'], {0: 3})
+
+    def test_frozen_container_keys_preserve_record_aliases(self):
+        _, v = self.evaluate(
+            'data Key [n]; k=Key{1}; frozen=set{[k],frozen=true}; d=dict{frozen,0}; '
+            'e=edit d; d[frozen]=4; k.n=2; end; r=apply{e}; after=e.after'
+        )
+        self.assertTrue(v['r'])
+        self.assertEqual(v['d'][v['frozen']], 4)
+        self.assertEqual(v['k'].fields['n'], 2)
+        cloned = next(iter(next(iter(v['after']))))
+        self.assertIsNot(cloned, v['k'])
+        self.assertEqual(cloned.fields['n'], 2)
+
+    def test_edit_return_destinations_and_compound_assignment(self):
+        _, v = self.evaluate(
+            'data P [x,y]; p=P{0,0}; fn plan {amount}; '
+            'return edit p; p.x=amount; end; end; '
+            'box=[plan{3}]; box[0]+=edit p; p.y=4; end; r=apply{box[0]}'
+        )
+        self.assertTrue(v['r'])
+        self.assertEqual(v['p'].fields, {'x': 3, 'y': 4})
+
+    def test_empty_edit_and_pure_inverse(self):
+        _, v = self.evaluate(
+            'a=[1]; empty=edit a; end; n=len{empty}; r=apply{empty}; '
+            'e=edit a; a[0]=5; end; inv=inverse{e}; early=apply{inv}; '
+            's=apply{e}; u=apply{inv}'
+        )
+        self.assertEqual(v['n'], 0)
+        self.assertTrue(v['r'])
+        self.assertFalse(v['early'])
+        self.assertTrue(v['u'])
+        self.assertEqual(v['a'], [1])
+
+    def test_edit_errors_restore_execution_state(self):
+        for operation in ('1/0', 'a[99]=1', 'int{"bad"}'):
+            with self.subTest(operation=operation):
+                evaluator = compile_program(
+                    f'a=[1]; fn f {{}}; e=edit a; a[0]=2; {operation}; end; end; f{{}}',
+                    analyze=False,
+                )
+                with self.assertRaises(EvaluatorError):
+                    evaluator.eval_program()
+                self.assertEqual(evaluator.scope_stack[0]['a'], [1])
+                self.assertEqual((len(evaluator.scope_stack), evaluator.func_depth, evaluator.loop_depth),
+                                 (1, 0, 0))
+                self.assertIsNone(evaluator._edit_context)
+
+    def test_control_flow_cannot_escape_edit_but_helper_returns_work(self):
+        for body in ('return 1', 'break', 'continue', 'e=edit a; end'):
+            with self.subTest(body=body):
+                with self.assertRaises(Exception) as failure:
+                    compile_program(f'a=[0]; fn f {{}}; e=edit a; {body}; end; end')
+                self.assertIn(type(failure.exception).__name__, ('ParserError', 'SemanticError'))
+        _, v = self.evaluate(
+            'a=[0]; e=edit a; fn f {x} return x+1; '
+            'for i 3; if i==1; continue; end; a[0]+=f{i}; end; end; r=apply{e}'
+        )
+        self.assertEqual(v['a'], [4])
+
+    def test_staging_limits_include_empty_loops_objects_items_and_writes(self):
+        for field, limit, program in (
+            ('MAX_EDIT_STEPS', 50, 'a=[0]; e=edit a; while true; end; end'),
+            ('MAX_EDIT_STEPS', 50, 'a=[0]; e=edit a; for i 1000; end; end'),
+            ('MAX_EDIT_OBJECTS', 2, 'a=[[0],[1]]; e=edit a; end'),
+            ('MAX_EDIT_ITEMS', 4, 'a=[0,1,2,3,4]; e=edit a; end'),
+            ('MAX_EDIT_WRITES', 1, 'a=[0,0]; e=edit a; a[0]=1; a[1]=2; end'),
+        ):
+            with self.subTest(field=field, program=program):
+                evaluator = compile_program(program)
+                with patch.object(Evaluator, field, limit), self.assertRaises(EvaluatorError):
+                    evaluator.eval_program()
+                self.assertIsNone(evaluator._edit_context)
+                self.assertEqual(len(evaluator.scope_stack), 1)
+
+    def test_merged_plans_obey_the_write_limit(self):
+        evaluator = compile_program(
+            'a=[0,0]; x=edit a; a[0]=1; end; y=edit a; a[1]=2; end; z=x+y'
+        )
+        with patch.object(Evaluator, 'MAX_EDIT_WRITES', 1):
+            with self.assertRaisesRegex(EvaluatorError, 'change limit'):
+                evaluator.eval_program()
+        self.assertEqual(evaluator.scope_stack[0]['a'], [0, 0])
+
+    def test_apply_commit_failure_rolls_back_values_and_revisions(self):
+        evaluator, v = self.evaluate(
+            'a=[0]; b=[1]; e=edit a,b; a[0]=2; b[0]=3; end'
+        )
+        change = v['e']
+        versions = {anchor: anchor.stamps() for anchor, _ in change.writes}
+        original = evaluator._commit_edit_object
+        calls = 0
+
+        def interrupt(anchor, state):
+            nonlocal calls
+            calls += 1
+            original(anchor, state)
+            if calls == 2:
+                raise KeyboardInterrupt
+
+        metadata = evaluator.roots[-1].meta_data
+        with patch.object(evaluator, '_commit_edit_object', side_effect=interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                evaluator._apply_edit(change, metadata)
+        self.assertEqual((v['a'], v['b']), ([0], [1]))
+        self.assertEqual({anchor: anchor.stamps() for anchor in versions}, versions)
+        self.assertTrue(evaluator._apply_edit(change, metadata))
+
+    def test_live_edit_handles_release_without_retaining_history(self):
+        evaluator, v = self.evaluate('a=[1]; e=edit a; a[0]=2; end')
+        self.assertTrue(evaluator._edit_handles)
+        del v['e']
+        gc.collect()
+        self.assertEqual(len(evaluator._edit_handles), 0)
+
+    def test_commit_revision_interruption_rolls_back_every_target(self):
+        from bang.runtime.evaluator_nodes import EditAnchor
+
+        evaluator, v = self.evaluate('a=[0]; b=[1]; e=edit a,b; a[0]=2; b[0]=3; end')
+        change = v['e']
+        versions = {anchor: anchor.stamps() for anchor, _ in change.writes}
+        original = EditAnchor.__setattr__
+        interrupted = False
+
+        def interrupt(anchor, name, value):
+            nonlocal interrupted
+            original(anchor, name, value)
+            if name == 'versions' and anchor in versions and not interrupted:
+                interrupted = True
+                raise KeyboardInterrupt
+
+        with patch.object(EditAnchor, '__setattr__', interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                evaluator._apply_edit(change, evaluator.roots[-1].meta_data)
+        self.assertEqual((v['a'], v['b']), ([0], [1]))
+        self.assertEqual({anchor: anchor.stamps() for anchor in versions}, versions)
+        self.assertTrue(evaluator._apply_edit(change, evaluator.roots[-1].meta_data))
+
+    def test_random_independent_merge_apply_and_undo(self):
+        rng = random.Random(72489)
+        for trial in range(60):
+            start = [rng.randrange(-20, 21) for _ in range(5)]
+            indices = rng.sample(range(5), 3)
+            ends = [rng.randrange(-20, 21) for _ in indices]
+            plans = '; '.join(
+                f'{name}=edit a; a[{index}]={value}; end'
+                for name, index, value in zip(('x', 'y', 'z'), indices, ends)
+            )
+            expected = list(start)
+            for index, value in zip(indices, ends):
+                expected[index] = value
+            with self.subTest(trial=trial):
+                _, v = self.evaluate(
+                    f'a={start}; {plans}; combined=(x+y)+z; '
+                    'same=combined==(x+(y+z)); r=apply{combined}; '
+                    'result=array{a}; u=undo{r.receipt}'
+                )
+                self.assertTrue(v['same'])
+                self.assertTrue(v['r'])
+                self.assertEqual(v['result'], expected)
+                self.assertTrue(v['u'])
+                self.assertEqual(v['a'], start)
+
+    def test_random_structural_successor_composition_matches_reference(self):
+        rng = random.Random(831)
+        for trial in range(60):
+            start = [rng.randrange(9) for _ in range(3)]
+            expected, plans = list(start), []
+            for position in range(3):
+                if rng.randrange(2):
+                    index, value = rng.randrange(len(expected)), rng.randrange(9)
+                    statement = f'a[{index}]={value}'
+                    expected[index] = value
+                else:
+                    expected = [rng.randrange(9) for _ in range(rng.randrange(1, 6))]
+                    statement = f'a[:]={expected}'
+                name = 'xyz'[position]
+                predecessor = 'a' if position == 0 else 'xyz'[position - 1]
+                plans.append(f'{name}=edit {predecessor}; {statement}; end')
+            with self.subTest(trial=trial):
+                _, v = self.evaluate(
+                    f'a={start}; ' + '; '.join(plans) + '; '
+                    'u=compose{compose{x,y},z}; v=compose{x,compose{y,z}}; '
+                    'same=u==v; r=apply{u}; result=array{a}; restored=undo{r.receipt}'
+                )
+                self.assertTrue(v['same'])
+                self.assertTrue(v['r'])
+                self.assertTrue(v['restored'])
+                self.assertEqual(v['result'], expected)
+                self.assertEqual(v['a'], start)
 
 
 if __name__ == "__main__":
