@@ -2,7 +2,7 @@
 
 > **Built for prototyping. No ceremony.**
 
-**Bang** is a small scripting language built around expressive array operations, flexible function calls, and a readable Python interpreter. It supports destructuring, first-class functions, persistent closures, and records, with separate stages for **lexing → expression parsing → control-flow parsing → semantic analysis → evaluation**.
+**Bang** is a small scripting language built around expressive array operations, flexible function calls, and a readable Python interpreter. Edits are values: describe a change, inspect it, combine it, and apply it with checked undo. Bang also supports destructuring, first-class functions, persistent closures, and records, with separate stages for **lexing → expression parsing → control-flow parsing → semantic analysis → evaluation**.
 
 This repository contains the language's from-scratch reference implementation, examples, and correctness tests. Each stage is accessible on its own, making Bang a practical codebase for exploring how an interpreter works and extending it with new behavior.
 
@@ -19,13 +19,14 @@ This repository contains the language's from-scratch reference implementation, e
 5. [Getting Started](#getting-started)
 6. [Running Bang Code](#running-bang-code)
 7. [Examples!](#examples)
-8. [Stabilized Behavior](#stabilized-behavior)
-9. [Function Arguments](#function-arguments)
-10. [Running the Test-Suite](#running-the-test-suite)
-11. [Extending the Language](#extending-the-language)
-12. [Project Roadmap](#project-roadmap)
-13. [Contributing](#contributing)
-14. [License](#license)
+8. [Edits](#edits)
+9. [Stabilized Behavior](#stabilized-behavior)
+10. [Function Arguments](#function-arguments)
+11. [Running the Test-Suite](#running-the-test-suite)
+12. [Extending the Language](#extending-the-language)
+13. [Project Roadmap](#project-roadmap)
+14. [Contributing](#contributing)
+15. [License](#license)
 
 ---
 
@@ -38,6 +39,7 @@ The interpreter is also part of the project. Parsing, checking, and execution li
 ## Key Language Features
 
 * **Array-centric operators:** concatenate with `+`, remove matching elements with `-`, and perform element-wise `*`, `/`, and `//`, including singleton broadcasting. `[1,2] * 2` repeats each element and produces `[1,1,2,2]`.
+* **First-class edits:** `change = edit target ... end` stages an isolated change. Preview it, merge compatible changes, compose successors, apply atomically, and undo with a receipt that checks for intervening changes.
 * **Indexing, slicing, and destructuring:** `grid[row,column]` or `grid[row][column]`, `values[1:5]`, `values[::-1]`, `[a,b] = pair`, and `for [name,score] results`.
 * **Readable multiline expressions:** calls, arrays, indexes, and grouped expressions continue across newlines inside balanced delimiters. Trailing commas are accepted.
 * **Interpolated strings:** `f"{name} scored {score} points"`, literal brace escaping, and checked string escapes such as `\n`, `\"`, and `\\`.
@@ -143,6 +145,20 @@ To inspect the tokens or AST before execution:
 bang examples/input2.bang --tokens
 bang examples/input2.bang --ast
 ```
+
+To disable filesystem access from a program, run:
+
+```bash
+bang examples/input2.bang --no-fs
+bang examples/input2.bang --max-call-depth 4096
+```
+
+`--no-fs` blocks path-based `read` and all `write` calls, including calls through
+aliases and callbacks. Loading the source file and reading stdin remain allowed.
+This is a filesystem permission switch; it does not impose CPU or memory limits.
+Function calls use an explicit execution stack, with a default limit of 1,024
+nested calls. `--max-call-depth N` changes that limit without changing Python's
+recursion setting. Expression and source-block nesting limits remain 64.
 
 Calls use **curly braces** (`print{"Hello"}`); parentheses group expressions. Statements are separated by newlines or semicolons, and `#` starts a comment. Use `print{...}` to display a returned value.
 
@@ -399,7 +415,7 @@ numeric `1`/`0`; omit an optional callback to disable it.
 | `print` | One input or several values; `sep`, `end`, `flush`, `spread`. |
 | `len` | Iterable input; `where` counts items matching a predicate. |
 | `int` | Number or integer string; `base=10`, with `0` for prefix inference or `2`–`36`. |
-| `input` | Optional prompt as input; `prompt` is an alias, and `strip=true` trims the line. |
+| `input` | Optional prompt; `prompt` is an alias, `strip=true` trims the line, and `eof=value` supplies an EOF result. |
 | `sum` | One iterable; `initial` and an optional per-item `transform`. |
 | `set` | One iterable, or no input for an empty set; `frozen` and `transform`. |
 | `dict` | Mapping, pair arrays, flat pairs, or positional key/value arguments; `values` zips keys with values, and `strict=true` rejects duplicate keys. |
@@ -421,8 +437,14 @@ numeric `1`/`0`; omit an optional callback to disable it.
 | `assert` | One condition; optional string `message`. A false condition raises a Bang diagnostic. |
 | `counts` | One iterable; optional `key` callback. Returns occurrence counts by hashable key. |
 | `group_by` | One iterable plus a required `key` callback. Groups original items into arrays. |
-| `read` | One UTF-8 file path; `lines=true` returns an array of lines instead of the whole text. |
+| `read` | Omit input to read stdin through EOF, or supply a UTF-8 file path. `lines=true` returns lines. |
 | `write` | Text input plus required `path`; `append=false`. Returns the number of UTF-8 bytes written. |
+| `apply` | One edit; returns a result with `ok`, `receipt`, and `conflicts`. |
+| `undo` | One successful application receipt; returns another checked result. |
+| `preview` / `changes` | One edit or receipt; detached target preview or change records. `preview` accepts `before=true`. |
+| `inverse` | One edit or receipt; returns its guarded reverse transition. |
+| `compose` | Two edits (`input`, `other`); combines an ordered predecessor and successor. |
+| `conflicts` | One edit checks current state; two edits check compatibility. `sequential=true` checks composition. |
 
 `sum` and `set` require an iterable when an input is supplied. Write
 `sum{[1,2,3]}` and `set{[1,2,3]}`. Scalar and variadic inputs such as `sum{1,2,3}`
@@ -503,10 +525,127 @@ score = int{input{"Score: "}}
 print{f"{name} scored {score} points"}
 ```
 
-`input` removes the final newline and reports EOF as a Bang diagnostic. `int`
-truncates numeric inputs toward zero and accepts signed ASCII integer strings
+`input` removes the final newline. EOF is a diagnostic unless `eof=value` is
+supplied; stream failures remain errors. The EOF value is an ordinary eagerly
+evaluated argument and is returned unchanged. Blank lines still return `""`.
+
+For portable redirected input, use `read{}` for the remaining stdin text or
+`read{lines=true}` for its lines. No platform-specific path is needed. Stdin
+uses the current text stream's encoding and newline handling. Bang does not
+close or reconfigure that stream, so `input{}` and `read{}` can be mixed. UTF-8
+file reads continue to preserve exact line endings.
+
+To process one line at a time, including blank lines:
+
+```bang
+rows = []
+while true
+    line = input{eof=none}
+    if line == none
+        break
+    end
+    rows += [line]
+end
+print{rows}
+```
+
+`int` truncates numeric inputs toward zero and accepts signed ASCII integer strings
 with surrounding whitespace. Decimal points and underscores in strings are
 rejected. The limit is 4,300 digits in any base.
+
+## Edits
+
+An edit lets you try a change before committing it. The block runs against an
+isolated snapshot; the original values stay available until `apply` succeeds.
+
+```bang
+data Item [price, quantity]
+item = Item{10, 2}
+
+change = edit item
+    item.quantity += 1
+end
+
+print{item.quantity}                 # 2
+print{change.before, change.after}   # Item snapshots with quantities 2 and 3
+result = apply{change}
+if result
+    print{item.quantity}             # 3
+    restored = undo{result.receipt}
+    assert{restored.ok}
+end
+print{item.quantity}                 # 2
+```
+
+`edit a, b` declares multiple targets. An identifier includes its binding and
+the data reachable from its value; a field/index expression selects an existing
+object. Aliases and cycles are preserved. Helper functions see staged values,
+and a function target includes its private captured state. Writes outside the
+declared targets are rejected. Printing, input, filesystem I/O, applying edits,
+and nesting edit blocks are rejected during staging, including through helpers.
+
+Independent edits can be combined using ordinary expressions:
+
+```bang
+data Point [x, y]
+point = Point{0, 0}
+horizontal = edit point
+    point.x = 4
+end
+vertical = edit point
+    point.y = 7
+end
+
+assert{!conflicts{horizontal, vertical}}
+both = horizontal + vertical
+assert{horizontal <= both}
+print{preview{both}}                 # Point{x=4, y=7}
+print{preview{both - horizontal}}    # Point{x=0, y=7}
+assert{apply{both}.ok}
+```
+
+`+` merges compatible plans and deduplicates identical writes. `-` removes an
+included plan when doing so preserves the remaining changes' dependencies.
+`==` compares plans; `<=` checks inclusion. Competing writes and changes to facts
+another edit read are conflicts. `conflicts{a,b}` returns diagnostic records;
+attempting to combine incompatible plans raises a Bang diagnostic.
+
+Use `edit previous` to build on an unapplied result, then `compose` to combine
+the ordered steps:
+
+```bang
+values = [1]
+first = edit values
+    values[0] += 2
+end
+second = edit first
+    values[0] *= 3
+end
+combined = compose{first, second}
+assert{apply{combined}.ok}
+print{values}                       # [9]
+```
+
+`second` is the successor step alone. It can also apply after `first` has
+successfully applied. It requires the predecessor's writes to be present.
+
+Applying validates all recorded reads and writes before committing. A stale
+edit returns `ok=0`, `receipt=0`, and conflict records without changing its
+targets. Even changing a tracked value away and back invalidates the old edit.
+`undo{receipt}` checks that reversal is still valid; its successful receipt can
+itself be undone to redo. Keep the receipt from the latest operation.
+
+`preview{change}` / `change.after`, `change.before`, and `changes{change}` return
+detached data snapshots. `change.count` and `len{change}` count writes. Edit
+values, results, and receipts are read-only. Functions retain their callable
+identity in previews, as they do in ordinary Bang copies.
+
+The reference interpreter tracks individual fields, existing dictionary keys,
+and array positions. Slices, resizing, in-place sorting, and dictionary key
+insertion are conservative structural changes. Collection builtins may record
+whole-graph reads, so some otherwise reasonable combinations are rejected.
+See [the semantics](LANGUAGE_SEMANTICS.md#edits) for the exact contract, result
+fields, limits, and scope rules.
 
 ## Stabilized Behavior
 

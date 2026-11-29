@@ -161,6 +161,16 @@ class BlockNode:
         return f"Block: {[i for i in self.block]}"
 
 
+@dataclass(slots=True)
+class EditNode:
+    roots: list[ExpressionNode]
+    meta_data: Lexeme
+    left_hand: Any = None
+    op: int | None = None
+    return_result: bool = False
+    body: BlockNode = field(default_factory=BlockNode)
+
+
 # ifs
 @dataclass(slots=True)
 class IFNode:
@@ -360,3 +370,4 @@ SLICE_NODE_CLASS = SliceNode
 END_NODE_CLASS = EndNode
 UNARY_OP_NODE_CLASS = UnaryOPNode
 WHILE_NODE_CLASS = WhileNode
+EDIT_NODE_CLASS = EditNode

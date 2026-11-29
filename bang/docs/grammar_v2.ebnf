@@ -54,6 +54,7 @@ KW_RETURN   = "return"
 KW_END      = "end"
 KW_FN       = "fn"
 KW_DATA     = "data"
+KW_EDIT     = "edit"
 IN          = "in"      # treated as an operator token by the lexer
 
 # Literals & identifiers
@@ -85,7 +86,7 @@ Block          ::= { Separator | Statement Separators } ;
 # Outside balanced expression groups, newlines and semicolons separate statements.
 # Inside {}, [], and (), newlines continue expressions; semicolons are rejected.
 # The last statement may end at EOF.
-# Each if/for/while/fn opens one block. elif/else switch branches within that if.
+# Each if/for/while/fn/edit opens one block. elif/else switch branches within that if.
 # "return" is only valid inside a function; "break"/"continue" only inside loops.
 
 Statement      ::= AssignmentStmt
@@ -97,6 +98,7 @@ Statement      ::= AssignmentStmt
                  | BreakStmt
                  | ContinueStmt
                  | ReturnStmt
+                 | EditStmt
                  | ExpressionStmt ;
 
 FunctionStmt   ::= FunctionHeader ( Separators Block KW_END | KW_RETURN Expression ) ;
@@ -106,6 +108,10 @@ IfStmt         ::= IfHeader Separators Block
                    [ ElseHeader Separators Block ] KW_END ;
 ForStmt        ::= ForHeader Separators Block KW_END ;
 WhileStmt      ::= WhileHeader Separators Block KW_END ;
+EditBlock      ::= KW_EDIT Expression { COMMA Expression } Separators Block KW_END ;
+EditStmt       ::= EditBlock ;
+# Targets must resolve to existing user bindings/objects, or one predecessor edit.
+# The body is isolated; control transfer cannot leave it. Nested staging fails.
 
 # ---------------------------------------------------------------------
 # 2) Block and branch headers
@@ -143,7 +149,7 @@ ForHeader      ::= KW_FOR ( IDENT | Destructure ) Expression ;
 BreakStmt      ::= KW_BREAK ;
 ContinueStmt   ::= KW_CONTINUE ;
 
-ReturnStmt     ::= KW_RETURN Expression ;
+ReturnStmt     ::= KW_RETURN ( Expression | EditBlock ) ;
 
 # Dataclass declaration:  data Point [x, y, z]
 DataClassStmt  ::= KW_DATA IDENT LBRACKET [ IdentList ] RBRACKET ;
@@ -166,7 +172,7 @@ IdentList      ::= IDENT { COMMA IDENT } ;
 Expression     ::= OrExpr ;
 
 # Assignments are statements: nested and chained assignments are rejected.
-AssignmentStmt ::= Assignable AssignOp Expression ;
+AssignmentStmt ::= Assignable AssignOp ( Expression | EditBlock ) ;
 
 Assignable     ::= IDENT
                  | IndexExpr
@@ -207,7 +213,7 @@ UnaryExpr      ::= ( NEGATE | PLUS | MINUS ) UnaryExpr
 #   - calls (curly):   f{args}
 PostfixExpr    ::= Primary { FieldSuffix | IndexSuffix | CallSuffix } ;
 
-FieldSuffix    ::= DOT IDENT ;
+FieldSuffix    ::= DOT ( IDENT | KW_EDIT ) ;  # contextual receipt.edit field
 IndexSuffix    ::= LBRACKET ( IndexList | Slice ) RBRACKET ;
 IndexList      ::= Expression { COMMA Expression } [ COMMA ] ;
 Slice          ::= [ Expression ] COLON [ Expression ] [ COLON [ Expression ] ] ;

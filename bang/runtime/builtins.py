@@ -13,6 +13,9 @@ from bang.runtime.evaluator_nodes import (
     RUN_TIME_BUILTIN,
     RUN_TIME_DATACLASS,
     RUN_TIME_FUNCTION,
+    RuntimeEdit,
+    RuntimeEditReceipt,
+    RuntimeEditResult,
     format_value,
 )
 
@@ -67,6 +70,12 @@ class BuiltinLibrary:
         self.evaluator._error(message, metadata)
 
     def invoke(self, name, bound, metadata):
+        context = self.evaluator._edit_context
+        if context is not None:
+            if name in ("print", "input", "read", "write", "apply", "undo"):
+                self.fail(f"{name} is not allowed while staging an edit", metadata)
+            if name == "conflicts" and "other" not in bound.values:
+                self.fail("current-state conflict queries must run outside edit staging", metadata)
         for flag in SPECS[name].booleans:
             if flag in bound.values:
                 value = bound.values[flag]
@@ -78,7 +87,9 @@ class BuiltinLibrary:
         return getattr(self, "do_" + name)(bound, metadata)
 
     def call(self, callback, arguments, metadata):
-        return self.evaluator._invoke_steps(callback, arguments, metadata)
+        value = yield self.evaluator._invoke_steps(callback, arguments, metadata)
+        self.evaluator._edit_observe(value)
+        return value
 
     def iterable(self, name, value, metadata):
         if type(value) not in ITERABLE_TYPES:
@@ -113,6 +124,10 @@ class BuiltinLibrary:
 
     def do_len(self, bound, metadata):
         value = bound.values["input"]
+        if type(value) in (RuntimeEdit, RuntimeEditReceipt):
+            if "where" in bound.values:
+                self.fail("len where on edits requires changes{edit} as its input", metadata)
+            return len(value.writes if type(value) is RuntimeEdit else value.transition.writes)
         if type(value) not in ITERABLE_TYPES:
             self.fail(f"len expects an iterable input (got {type_name(value)})", metadata)
         where = bound.values.get("where", MISSING)
@@ -300,7 +315,7 @@ class BuiltinLibrary:
         except (TypeError, RecursionError):
             self.fail("sort expects mutually comparable key values", metadata)
         if options.get("in_place", 0):
-            original[:] = result
+            self.evaluator._store_editable(original, slice(None), result, metadata)
             return original
         return result
 
@@ -534,3 +549,44 @@ class BuiltinLibrary:
     def require_filesystem(self, metadata):
         if not self.evaluator.allow_fs:
             self.fail("filesystem access is disabled (--no-fs)", metadata)
+
+    def do_apply(self, bound, metadata):
+        return self.evaluator._apply_edit(bound.values["input"], metadata)
+
+    def do_undo(self, bound, metadata):
+        value = bound.values["input"]
+        if type(value) is not RuntimeEditReceipt:
+            self.fail(
+                "undo expects a successful application receipt: apply{change}.receipt", metadata
+            )
+        return self.evaluator._apply_edit(self.evaluator._inverse_edit(value, metadata), metadata)
+
+    def do_preview(self, bound, metadata):
+        change = self.evaluator._require_edit(bound.values["input"], metadata)
+        graph = change.before if bound.values.get("before", 0) else change.after
+        return graph.preview(change.roots)
+
+    def do_changes(self, bound, metadata):
+        change = self.evaluator._require_edit(bound.values["input"], metadata)
+        return change.change_values()
+
+    def do_inverse(self, bound, metadata):
+        return self.evaluator._inverse_edit(bound.values["input"], metadata)
+
+    def do_compose(self, bound, metadata):
+        return self.evaluator._combine_edits(
+            bound.values["input"], bound.values["other"], metadata, sequential=True
+        )
+
+    def do_conflicts(self, bound, metadata):
+        change = self.evaluator._require_edit(bound.values["input"], metadata)
+        if "other" not in bound.values:
+            if bound.values.get("sequential", 0):
+                self.fail("sequential conflict queries require two edits", metadata)
+            issues = self.evaluator._edit_stale(change)
+        else:
+            other = self.evaluator._require_edit(bound.values["other"], metadata)
+            issues = self.evaluator._edit_plan_conflicts(
+                change, other, sequential=bool(bound.values.get("sequential", 0))
+            )
+        return RuntimeEditResult(False, issues=issues).conflict_values()

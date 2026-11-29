@@ -104,6 +104,16 @@ SPECS = {
         options=("append",),
         booleans=("append",),
     ),
+    "apply": BuiltinSpec(),
+    "undo": BuiltinSpec(),
+    "preview": BuiltinSpec(options=("before",), booleans=("before",)),
+    "changes": BuiltinSpec(),
+    "inverse": BuiltinSpec(),
+    "compose": BuiltinSpec(parameters=("input", "other"), required=("input", "other")),
+    "conflicts": BuiltinSpec(
+        parameters=("input", "other"), required=("input",),
+        options=("sequential",), booleans=("sequential",),
+    ),
 }
 
 
