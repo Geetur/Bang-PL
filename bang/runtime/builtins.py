@@ -1,6 +1,8 @@
 """Input-oriented builtins. Binding is shared with the semantic checker."""
 
 import builtins
+import errno
+import sys
 from functools import partial
 
 from bang.builtin_specs import MISSING, SPECS
@@ -16,6 +18,32 @@ from bang.runtime.evaluator_nodes import (
 
 ITERABLE_TYPES = (list, str, dict, set, frozenset)
 CALLABLE_TYPES = (RUN_TIME_FUNCTION, RUN_TIME_BUILTIN, RUN_TIME_DATACLASS)
+
+
+_IO_ERRORS = {
+    errno.ENOENT: "file or parent directory does not exist",
+    errno.EACCES: "permission denied",
+    errno.EPERM: "permission denied",
+    errno.EISDIR: "path refers to a directory, not a file",
+    errno.ENOTDIR: "a parent path component is not a directory",
+    errno.ENAMETOOLONG: "path is too long",
+    errno.ENOSPC: "no space left on the device",
+    errno.EROFS: "filesystem is read-only",
+    errno.EMFILE: "too many open files",
+    errno.ENFILE: "too many open files",
+    errno.ELOOP: "too many symbolic links",
+    errno.EINVAL: "invalid path or stream operation",
+}
+
+
+def _io_error_message(error):
+    if isinstance(error, UnicodeDecodeError):
+        return "input cannot be decoded using the expected encoding"
+    if isinstance(error, UnicodeEncodeError):
+        return "text or path cannot be encoded"
+    if isinstance(error, ValueError):
+        return "invalid path or closed stream"
+    return _IO_ERRORS.get(getattr(error, "errno", None), "I/O operation failed")
 
 
 def runtime_kind(value):
@@ -50,7 +78,7 @@ class BuiltinLibrary:
         return getattr(self, "do_" + name)(bound, metadata)
 
     def call(self, callback, arguments, metadata):
-        return self.evaluator._invoke_callable(callback, arguments, metadata)
+        return self.evaluator._invoke_steps(callback, arguments, metadata)
 
     def iterable(self, name, value, metadata):
         if type(value) not in ITERABLE_TYPES:
@@ -90,7 +118,10 @@ class BuiltinLibrary:
         where = bound.values.get("where", MISSING)
         if where is MISSING:
             return len(value)
-        return sum(bool(self.call(where, [item], metadata)) for item in list(value))
+        count = 0
+        for item in list(value):
+            count += bool((yield self.call(where, [item], metadata)))
+        return count
 
     def do_int(self, bound, metadata):
         value, base = bound.values["input"], bound.values.get("base", 10)
@@ -123,9 +154,11 @@ class BuiltinLibrary:
         try:
             value = builtins.input(prompt)
         except EOFError:
+            if "eof" in bound.values:
+                return bound.values["eof"]
             self.fail("input reached end of input", metadata)
-        except OSError as error:
-            self.fail(f"input could not read standard input: {error}", metadata)
+        except (OSError, ValueError) as error:
+            self.fail(f"input could not read standard input: {_io_error_message(error)}", metadata)
         return value.strip() if bound.values.get("strip", 0) else value
 
     def do_sum(self, bound, metadata):
@@ -135,7 +168,7 @@ class BuiltinLibrary:
         operation = BinOpNode(None, T_PLUS_ENUM_VAL, metadata, None)
         for value in values:
             if transform is not MISSING:
-                value = self.call(transform, [value], metadata)
+                value = (yield self.call(transform, [value], metadata))
             if accumulator is MISSING:
                 factories = {
                     int: int,
@@ -163,7 +196,7 @@ class BuiltinLibrary:
         result = set()
         for index, value in enumerate(values):
             if transform is not MISSING:
-                value = self.call(transform, [value], metadata)
+                value = (yield self.call(transform, [value], metadata))
             try:
                 result.add(value)
             except TypeError:
@@ -225,9 +258,9 @@ class BuiltinLibrary:
             self.fail(f"{name} needs a nonempty input or a default value", metadata)
         key = bound.values.get("key", MISSING)
         selected = values[0]
-        selected_key = selected if key is MISSING else self.call(key, [selected], metadata)
+        selected_key = selected if key is MISSING else (yield self.call(key, [selected], metadata))
         for value in values[1:]:
-            candidate = value if key is MISSING else self.call(key, [value], metadata)
+            candidate = value if key is MISSING else (yield self.call(key, [value], metadata))
             try:
                 better = candidate < selected_key if name == "min" else candidate > selected_key
             except (TypeError, RecursionError):
@@ -253,9 +286,17 @@ class BuiltinLibrary:
             self.fail("sort in_place=true requires one array input", metadata)
         values = self.aggregate("sort", bound, metadata)
         key = options.get("key", MISSING)
-        key_function = None if key is MISSING else lambda value: self.call(key, [value], metadata)
+        if key is MISSING:
+            keys = values
+        else:
+            keys = []
+            for value in values:
+                keys.append((yield self.call(key, [value], metadata)))
         try:
-            result = sorted(values, key=key_function, reverse=bool(options.get("reverse", 0)))
+            order = sorted(
+                range(len(values)), key=keys.__getitem__, reverse=bool(options.get("reverse", 0))
+            )
+            result = [values[index] for index in order]
         except (TypeError, RecursionError):
             self.fail("sort expects mutually comparable key values", metadata)
         if options.get("in_place", 0):
@@ -301,12 +342,12 @@ class BuiltinLibrary:
                 self.fail("reduce needs an initial value when the input is empty", metadata)
             for index in range(start, len(values)):
                 arguments = [accumulator, values[index]] + ([index] if indexed else [])
-                accumulator = self.call(callback, arguments, metadata)
+                accumulator = (yield self.call(callback, arguments, metadata))
             return accumulator
         result = []
         for index, value in enumerate(values):
             arguments = [value] + ([index] if indexed else [])
-            returned = self.call(callback, arguments, metadata)
+            returned = (yield self.call(callback, arguments, metadata))
             if name == "map":
                 result.append(returned)
             elif bool(returned) != bool(bound.values.get("invert", 0)):
@@ -345,7 +386,11 @@ class BuiltinLibrary:
         values = self.iterable(name, bound.values["input"], metadata)
         predicate = bound.values.get("predicate", MISSING)
         for value in values:
-            result = value if predicate is MISSING else self.call(predicate, [value], metadata)
+            result = (
+                value
+                if predicate is MISSING
+                else (yield self.call(predicate, [value], metadata))
+            )
             if bool(result) == (name == "any"):
                 return int(name == "any")
         return int(name == "all")
@@ -426,7 +471,7 @@ class BuiltinLibrary:
         callback = bound.values.get("key", MISSING)
         result = {}
         for index, value in enumerate(values):
-            key = value if callback is MISSING else self.call(callback, [value], metadata)
+            key = value if callback is MISSING else (yield self.call(callback, [value], metadata))
             try:
                 if name == "counts":
                     result[key] = result.get(key, 0) + 1
@@ -446,14 +491,25 @@ class BuiltinLibrary:
         return self.group("group_by", bound, metadata)
 
     def do_read(self, bound, metadata):
-        path = bound.values["input"]
-        if type(path) is not str:
-            self.fail("read path must be a string", metadata)
-        try:
-            with builtins.open(path, "rb") as stream:
-                text = stream.read().decode("utf-8")
-        except (OSError, ValueError) as error:
-            self.fail(f"read could not read UTF-8 file {path!r}: {error}", metadata)
+        if "input" not in bound.values:
+            try:
+                text = sys.stdin.read()
+            except (OSError, ValueError) as error:
+                self.fail(
+                    f"read could not read standard input: {_io_error_message(error)}", metadata
+                )
+        else:
+            path = bound.values["input"]
+            if type(path) is not str:
+                self.fail("read path must be a string", metadata)
+            self.require_filesystem(metadata)
+            try:
+                with builtins.open(path, "rb") as stream:
+                    text = stream.read().decode("utf-8")
+            except (OSError, ValueError) as error:
+                self.fail(
+                    f"read could not read UTF-8 file {path!r}: {_io_error_message(error)}", metadata
+                )
         if not bound.values.get("lines", 0):
             return text
         lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
@@ -465,9 +521,16 @@ class BuiltinLibrary:
         text, path = bound.values["input"], bound.values["path"]
         if type(text) is not str or type(path) is not str:
             self.fail("write input and path must be strings", metadata)
+        self.require_filesystem(metadata)
         try:
             data = text.encode("utf-8")
             with builtins.open(path, "ab" if bound.values.get("append", 0) else "wb") as stream:
                 return stream.write(data)
         except (OSError, ValueError) as error:
-            self.fail(f"write could not write UTF-8 file {path!r}: {error}", metadata)
+            self.fail(
+                f"write could not write UTF-8 file {path!r}: {_io_error_message(error)}", metadata
+            )
+
+    def require_filesystem(self, metadata):
+        if not self.evaluator.allow_fs:
+            self.fail("filesystem access is disabled (--no-fs)", metadata)

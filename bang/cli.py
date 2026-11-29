@@ -12,7 +12,15 @@ from .runtime.evaluator import Evaluator, EvaluatorError
 from .semantic.semantic_analysis import SemanticAnalysis, SemanticError
 
 
-def run_file(path: str, *, show_tokens=False, show_ast=False, trace=False) -> int:
+def run_file(
+    path: str,
+    *,
+    show_tokens=False,
+    show_ast=False,
+    trace=False,
+    no_fs=False,
+    max_call_depth=None,
+) -> int:
     try:
         lex = Lexer(path)
         tokens = lex.tokenizer()
@@ -41,7 +49,13 @@ def run_file(path: str, *, show_tokens=False, show_ast=False, trace=False) -> in
         elif "trace" in params:
             kwargs["trace"] = bool(trace)
 
-        Evaluator(lex.text, roots, **kwargs).eval_program()
+        Evaluator(
+            lex.text,
+            roots,
+            allow_fs=not no_fs,
+            max_call_depth=max_call_depth,
+            **kwargs,
+        ).eval_program()
         return 0
     except OSError as e:
         print(f"[FileError] {e}", file=sys.stderr)
@@ -60,16 +74,42 @@ def run_file(path: str, *, show_tokens=False, show_ast=False, trace=False) -> in
         return 4
 
 
+def positive_integer(value):
+    try:
+        number = int(value)
+    except ValueError as error:
+        raise argparse.ArgumentTypeError("must be a positive integer") from error
+    if number < 1:
+        raise argparse.ArgumentTypeError("must be a positive integer")
+    return number
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="bang", description="Bang language runner")
     p.add_argument("file", help="Path to a .bang file")
     p.add_argument("--tokens", action="store_true", help="Print tokens before running")
     p.add_argument("--ast", action="store_true", help="Print parsed block AST before running")
     p.add_argument("--trace", action="store_true", help="Trace evaluation (if supported)")
+    p.add_argument(
+        "--no-fs", action="store_true", help="Disable program file reads/writes; allow stdin"
+    )
+    p.add_argument(
+        "--max-call-depth",
+        type=positive_integer,
+        metavar="N",
+        help=f"Maximum nested Bang calls (default: {Evaluator.MAX_CALL_DEPTH})",
+    )
     return p
 
 
 def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
-    code = run_file(args.file, show_tokens=args.tokens, show_ast=args.ast, trace=args.trace)
+    code = run_file(
+        args.file,
+        show_tokens=args.tokens,
+        show_ast=args.ast,
+        trace=args.trace,
+        no_fs=args.no_fs,
+        max_call_depth=args.max_call_depth,
+    )
     sys.exit(code)

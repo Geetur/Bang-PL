@@ -10,6 +10,7 @@
 import operator
 from copy import deepcopy
 from math import isfinite
+from types import GeneratorType
 
 from bang.builtin_specs import bind_builtin
 from bang.calling import bind_arguments
@@ -111,6 +112,56 @@ from bang.runtime.evaluator_nodes import (
 )
 
 _MISSING = object()
+_NUMBER_OPERATORS = {
+    T_PLUS_ENUM_VAL: operator.add,
+    T_MINUS_ENUM_VAL: operator.sub,
+    T_ASTERISK_ENUM_VAL: operator.mul,
+    T_SLASH_ENUM_VAL: operator.truediv,
+    T_DSLASH_ENUM_VAL: operator.floordiv,
+    T_EXPO_ENUM_VAL: operator.pow,
+    T_LT_ENUM_VAL: operator.lt,
+    T_LEQ_ENUM_VAL: operator.le,
+    T_GT_ENUM_VAL: operator.gt,
+    T_GTEQ_ENUM_VAL: operator.ge,
+    T_EQ_ENUM_VAL: operator.eq,
+    T_NEQ_ENUM_VAL: operator.ne,
+}
+_NUMBER_TYPES = (int, float, bool)
+
+
+def _run_steps(frame):
+    frames = [frame]
+    value = None
+    error = None
+    try:
+        while frames:
+            current = frames[-1]
+            try:
+                if error is None:
+                    child = current.send(value)
+                else:
+                    pending = error
+                    error = None
+                    child = current.throw(pending)
+                value = None
+            except StopIteration as result:
+                frames.pop()
+                value = result.value
+            except BaseException as failure:
+                frames.pop()
+                error = failure
+            else:
+                if isinstance(child, GeneratorType):
+                    frames.append(child)
+                else:
+                    value = child
+        if error is not None:
+            raise error
+        return value
+    finally:
+        # Closing suspended frames also runs scope cleanup on interruption.
+        for current in reversed(frames):
+            current.close()
 
 
 class EvaluatorError(Exception):
@@ -171,7 +222,7 @@ class _ContinueSignal(Exception):
 
 
 class Evaluator:
-    MAX_CALL_DEPTH = 64
+    MAX_CALL_DEPTH = 1024
 
     T_PLUS_ENUM_VAL = T_PLUS_ENUM_VAL  # +
     T_MINUS_ENUM_VAL = T_MINUS_ENUM_VAL  # -
@@ -305,9 +356,13 @@ class Evaluator:
         T_ASTERISK_ASSIGN_ENUM_VAL: T_ASTERISK_ENUM_VAL,
     }
 
-    def __init__(self, file, roots):
+    def __init__(self, file, roots, *, allow_fs=True, max_call_depth=None):
         self.file = file
         self.roots = roots
+        self.allow_fs = bool(allow_fs)
+        self.max_call_depth = self.MAX_CALL_DEPTH if max_call_depth is None else max_call_depth
+        if type(self.max_call_depth) is not int or self.max_call_depth < 1:
+            raise ValueError("max_call_depth must be a positive integer")
 
         # same thing as in the semantic pass
         # we will have a bunch of scopes
@@ -316,17 +371,17 @@ class Evaluator:
         self.built_in_functions = build_builtins(self)
 
         self.construct_to_eval = {
-            self.ASSIGNMENT_NODE_CLASS: self.eval_assignments,
-            self.IF_NODE_CLASS: self.eval_if,
-            self.FOR_NODE_CLASS: self.eval_for,
-            self.WHILE_NODE_CLASS: self.eval_while,
-            self.BLOCK_NODE_CLASS: self.eval_block,
+            self.ASSIGNMENT_NODE_CLASS: self._assignments_steps,
+            self.IF_NODE_CLASS: self._if_steps,
+            self.FOR_NODE_CLASS: self._for_steps,
+            self.WHILE_NODE_CLASS: self._while_steps,
+            self.BLOCK_NODE_CLASS: self._block_steps,
             self.BREAK_NODE_CLASS: self.eval_break,
             self.CONTINUE_NODE_CLASS: self.eval_continue,
-            self.RETURN_NODE_CLASS: self.eval_return,
-            self.EXPRESSION_NODE_CLASS: self.eval_expression,
+            self.RETURN_NODE_CLASS: self._return_steps,
+            self.EXPRESSION_NODE_CLASS: self._expression_steps,
             self.FUNCTION_NODE_CLASS: self.eval_function,
-            self.CALL_NODE_CLASS: self.eval_expression,
+            self.CALL_NODE_CLASS: self._expression_steps,
             self.DATA_CLASS_NODE_CLASS: self.eval_dataclass,
         }
 
@@ -339,10 +394,10 @@ class Evaluator:
         self.loop_depth = 0
         self.func_depth = 0
 
-    def eval_program(self):
+    def _program_steps(self):
         for construct in self.roots:
             try:
-                self.eval_construct(construct)
+                yield self._construct_steps(construct)
             except RecursionError as error:
                 metadata = getattr(construct, "meta_data", None)
                 raise EvaluatorError(
@@ -353,12 +408,12 @@ class Evaluator:
                     metadata.column_end if metadata else 2,
                 ) from error
 
-    # could probably use this eval_construct more
+    # could probably use this _construct_steps more
     # typically but its clearer to just call the specific expression
     # in some cases although this could change
-    def eval_construct(self, root):
+    def _construct_steps(self, root):
         handler = self.construct_to_eval.get(type(root))
-        return handler(root)
+        return (yield handler(root))
 
     def eval_dataclass(self, root):
         dataclass_name = root.name
@@ -389,33 +444,33 @@ class Evaluator:
             line=root.meta_data.line,
         )
 
-    def eval_block(self, root):
+    def _block_steps(self, root):
         # A block just evals its children in the current scope
 
         for construct in root.block:
-            self.eval_construct(construct)
+            yield self._construct_steps(construct)
 
-    def _eval_scoped_block(self, block):
+    def _scoped_block_steps(self, block):
         self.scope_stack.append({})
         try:
-            self.eval_block(block)
+            yield self._block_steps(block)
         finally:
             self.scope_stack.pop()
 
-    def eval_if(self, root):
-        if self.eval_expression(root.condition.root_expr):
-            self._eval_scoped_block(root.body)
+    def _if_steps(self, root):
+        if (yield self._expression_steps(root.condition.root_expr)):
+            yield self._scoped_block_steps(root.body)
             return
         for branch in root.elif_branch.block:
-            if self.eval_expression(branch.condition.root_expr):
-                self._eval_scoped_block(branch.body)
+            if (yield self._expression_steps(branch.condition.root_expr)):
+                yield self._scoped_block_steps(branch.body)
                 return
         for branch in root.else_branch.block:
-            self._eval_scoped_block(branch.body)
+            yield self._scoped_block_steps(branch.body)
             return
 
-    def eval_for(self, root):
-        bound = self.eval_expression(root.bound.root_expr)
+    def _for_steps(self, root):
+        bound = yield self._expression_steps(root.bound.root_expr)
         if isinstance(bound, int):
             iterator = iter(range(0, bound, -1 if bound < 0 else 1))
         else:
@@ -449,11 +504,11 @@ class Evaluator:
                 if type(root.variable) is self.IDENTIFIER_NODE_CLASS:
                     self.initalize_var(root.variable.value, value)
                 else:
-                    self._eval_assignment(
+                    yield self._assignment_steps(
                         root.variable, self.T_ASSIGN_ENUM_VAL, root, lambda value=value: value
                     )
                 try:
-                    self.eval_block(root.body)
+                    yield self._block_steps(root.body)
                 except _ContinueSignal:
                     continue
                 except _BreakSignal:
@@ -462,13 +517,13 @@ class Evaluator:
             self.scope_stack.pop()
             self.loop_depth -= 1
 
-    def eval_while(self, root):
+    def _while_steps(self, root):
         self.loop_depth += 1
         self.scope_stack.append({})
         try:
-            while self.eval_expression(root.condition.root_expr):
+            while (yield self._expression_steps(root.condition.root_expr)):
                 try:
-                    self.eval_block(root.body)
+                    yield self._block_steps(root.body)
                 except _BreakSignal:
                     break
                 except _ContinueSignal:
@@ -499,7 +554,7 @@ class Evaluator:
             )
         raise _ContinueSignal()
 
-    def eval_return(self, root):
+    def _return_steps(self, root):
         if not self.func_depth:
             raise EvaluatorError(
                 self.file,
@@ -508,7 +563,7 @@ class Evaluator:
                 root.meta_data.column_start,
                 root.meta_data.column_end,
             )
-        value = self.eval_expression(root.expression.root_expr)
+        value = yield self._expression_steps(root.expression.root_expr)
         raise _ReturnSignal(value=value)
 
     # every time a var is assigned we throw it into our current scope
@@ -545,7 +600,29 @@ class Evaluator:
             potential_error.column_end,
         )
 
-    def eval_assignments(self, root):
+    def _assignments_steps(self, root):
+        # Ordinary variable stores need no container/selector machinery.
+        if type(root.left_hand) is self.IDENTIFIER_NODE_CLASS:
+            name = root.left_hand.value
+            expression = root.right_hand.root_expr
+            if root.op == self.T_ASSIGN_ENUM_VAL:
+                value = (
+                    self._make_function(expression, binding_name=name)
+                    if type(expression) is self.FUNCTION_NODE_CLASS
+                    else (yield self._expression_steps(expression))
+                )
+                self.initalize_var(name, value)
+            else:
+                scope = self.search_for_var(name, root.left_hand.meta_data)
+                current = scope[name]
+                target = self.scope_stack[-1] if scope is self.built_in_functions else scope
+                value = yield self._expression_steps(expression)
+                operation = self.BIN_OP_NODE_CLASS(
+                    None, self.ASSIGNMENT_TO_NORMAL_OPS[root.op], root.meta_data, None
+                )
+                target[name] = self._eval_binary_values(operation, current, value)
+            return
+
         def evaluate_rhs():
             expression = root.right_hand.root_expr
             if (
@@ -554,14 +631,9 @@ class Evaluator:
                 and type(expression) is self.FUNCTION_NODE_CLASS
             ):
                 return self._make_function(expression, binding_name=root.left_hand.value)
-            return self.eval_expression(expression)
+            return (yield self._expression_steps(expression))
 
-        self._eval_assignment(
-            root.left_hand,
-            root.op,
-            root,
-            evaluate_rhs,
-        )
+        yield self._assignment_steps(root.left_hand, root.op, root, evaluate_rhs)
 
     def _error(self, message, metadata):
         raise EvaluatorError(
@@ -584,7 +656,7 @@ class Evaluator:
             self._error(field_error_message(base, name), metadata)
         return base.fields[name]
 
-    def _eval_assignment(self, left_hand, op, location, evaluate_rhs):
+    def _assignment_steps(self, left_hand, op, location, evaluate_rhs):
         """Share assignment binding with loops while preserving RHS evaluation order."""
         compound = op != self.T_ASSIGN_ENUM_VAL
 
@@ -611,15 +683,15 @@ class Evaluator:
                 fail(f"variable not initialized '{name}'")
 
             if type(left_hand) is self.INDEX_NODE_CLASS:
-                target = self.eval_expression(left_hand.base)
+                target = yield self._expression_steps(left_hand.base)
                 for position, index in enumerate(left_hand.index[:-1]):
                     target = self._read_index(
                         target,
-                        self.eval_expression(index.root_expr),
+                        (yield self._expression_steps(index.root_expr)),
                         index_location(left_hand, position),
                         position + 1,
                     )
-                key = self.eval_expression(left_hand.index[-1].root_expr)
+                key = yield self._expression_steps(left_hand.index[-1].root_expr)
                 return (
                     target,
                     key,
@@ -629,7 +701,7 @@ class Evaluator:
                 )
 
             if type(left_hand) is self.FIELD_ACCESS_NODE_CLASS:
-                target = self.eval_expression(left_hand.base)
+                target = yield self._expression_steps(left_hand.base)
                 for index, name in enumerate(left_hand.field):
                     metadata = field_location(left_hand, index)
                     value = self._read_field(target, name, metadata)
@@ -684,26 +756,32 @@ class Evaluator:
                 if len(left_hand.elements) > len(value):
                     fail("not enough values to unpack")
                 for element, item in zip(left_hand.elements, value, strict=False):
-                    assign(element.root_expr, item)
+                    yield assign(element.root_expr, item)
                 return
 
-            target = resolve_target(left_hand, create=not compound)
+            target = yield resolve_target(left_hand, create=not compound)
             if compound:
                 value = combine(read_target(*target), value)
             write_target(*target, value=value)
 
         if compound and type(left_hand) is not self.ARRAY_LITERAL_NODE_CLASS:
-            target = resolve_target(left_hand)
+            target = yield resolve_target(left_hand)
             current = read_target(*target)
-            value = evaluate_rhs()
+            value = yield evaluate_rhs()
             write_target(*target, value=combine(current, value))
         else:
-            assign(left_hand, evaluate_rhs())
+            value = yield evaluate_rhs()
+            yield assign(left_hand, value)
 
     # this function handles all expression level contructs such as literals, binary ops,
     # unary ops, and function calls
-    def eval_expression(self, root):
+    def _expression_steps(self, root):
         """Evaluate an expression with an explicit stack and left-to-right effects."""
+        typ = type(root)
+        if typ in self.LITERALS:
+            return self.LITERALS[typ](root.value)
+        if typ is self.IDENTIFIER_NODE_CLASS:
+            return self.search_for_var(root.value, root.meta_data)[root.value]
         tasks = [("eval", root)]
         values = []
         raw_types = (
@@ -725,11 +803,7 @@ class Evaluator:
             tag, node = task[:2]
             if tag == "eval":
                 typ = type(node)
-                if typ in raw_types:
-                    values.append(node)
-                elif node is None:
-                    values.append(0)
-                elif typ is self.EXPRESSION_NODE_CLASS:
+                if typ is self.EXPRESSION_NODE_CLASS:
                     tasks.append(("eval", node.root_expr))
                 elif typ in self.LITERALS:
                     values.append(self.LITERALS[typ](node.value))
@@ -759,6 +833,10 @@ class Evaluator:
                     tasks.extend((("field", node), ("eval", node.base)))
                 elif typ is self.CALL_NODE_CLASS:
                     tasks.extend((("callee", node), ("eval", node.name)))
+                elif typ in raw_types:
+                    values.append(node)
+                elif node is None:
+                    values.append(0)
                 else:
                     raise EvaluatorError(self.file, "invalid expression node", 1, 1, 2)
             elif tag == "binary_left":
@@ -869,20 +947,23 @@ class Evaluator:
                 if count:
                     del values[-count:]
                 values.append(
-                    self._invoke_callable(task[2], args, node.meta_data, node.keyword_names)
+                    (yield self._invoke_steps(task[2], args, node.meta_data, node.keyword_names))
                 )
         return values.pop()
 
-    def _invoke_callable(self, callee, args, metadata, keyword_names=()):
+    def _invoke_steps(self, callee, args, metadata, keyword_names=()):
         if type(callee) is self.RUN_TIME_FUNCTION:
-            return self.eval_call(callee, args, metadata, keyword_names)
+            return (yield self._call_steps(callee, args, metadata, keyword_names))
         if type(callee) is RUN_TIME_BUILTIN and callee in self.built_in_function_objects:
             try:
                 bound = bind_builtin(callee.name, args, keyword_names, kind_of=runtime_kind)
             except ValueError as error:
                 self._error(str(error), metadata)
             try:
-                result = self._checked_real_result(callee(bound, metadata))
+                result = callee(bound, metadata)
+                if isinstance(result, GeneratorType):
+                    result = yield result
+                result = self._checked_real_result(result)
             except (TypeError, ValueError, ArithmeticError, RecursionError) as error:
                 self._error(f"invalid {callee.name} operation: {error}", metadata)
             return 0 if result is None else result
@@ -922,13 +1003,7 @@ class Evaluator:
     # -------------------------------------------
 
     def eval_bin_ops(self, root):
-        left = self.eval_expression(root.left)
-        if root.op == self.T_AND_ENUM_VAL:
-            return self.eval_expression(root.right) if left else left
-        if root.op == self.T_OR_ENUM_VAL:
-            return left if left else self.eval_expression(root.right)
-        right = self.eval_expression(root.right)
-        return self._eval_binary_values(root, left, right)
+        return self.eval_expression(root)
 
     @staticmethod
     def _checked_real_result(result):
@@ -938,6 +1013,12 @@ class Evaluator:
 
     def _eval_binary_values(self, root, left, right):
         try:
+            if type(left) in _NUMBER_TYPES and type(right) in _NUMBER_TYPES:
+                operation = _NUMBER_OPERATORS.get(root.op)
+                if operation is not None:
+                    if root.op in (T_SLASH_ENUM_VAL, T_DSLASH_ENUM_VAL) and right == 0:
+                        self._error("division by zero", root.meta_data)
+                    return self._checked_real_result(operation(left, right))
             return self._checked_real_result(self._apply_binary_values(root, left, right))
         except (TypeError, ValueError, ArithmeticError, RecursionError) as error:
             raise EvaluatorError(
@@ -1312,7 +1393,7 @@ class Evaluator:
     # -------------------------------------------
 
     def eval_unary_ops(self, root):
-        return self._eval_unary_values(root, self.eval_expression(root.operand))
+        return self._eval_unary_values(root, (yield self._expression_steps(root.operand)))
 
     def _eval_unary_values(self, root, operand):
         # since each unary operation is pretty clear on what it does
@@ -1355,16 +1436,22 @@ class Evaluator:
     # UNARY OPERATIONS END
     # -------------------------------------------
 
-    def eval_call(self, callee, args, meta_data, keyword_names=()):
-        if self.func_depth >= self.MAX_CALL_DEPTH:
+    def _call_steps(self, callee, args, meta_data, keyword_names=()):
+        if self.func_depth >= self.max_call_depth:
             raise EvaluatorError(
                 self.file,
-                f"function call depth exceeds the limit of {self.MAX_CALL_DEPTH}",
+                f"function call depth exceeds the limit of {self.max_call_depth}",
                 meta_data.line,
                 meta_data.column_start,
                 meta_data.column_end,
             )
         parameters = callee.parameters
+        direct = (
+            parameters is not None
+            and not keyword_names
+            and callee.positional_only_fast
+            and len(args) == len(parameters)
+        )
         if parameters is None:
             if keyword_names:
                 raise EvaluatorError(
@@ -1375,11 +1462,12 @@ class Evaluator:
                     meta_data.column_end,
                 )
             frame = {callee.params_name: args}
+        elif direct:
+            frame = dict(zip(callee.parameter_names, args, strict=True))
         else:
-            signature = tuple((p.name, p.default is not None) for p in parameters)
             try:
                 supplied = bind_arguments(
-                    signature, args, keyword_names, variadic_name=callee.params_name
+                    callee.signature, args, keyword_names, variadic_name=callee.params_name
                 )
             except ValueError as error:
                 raise EvaluatorError(
@@ -1398,15 +1486,15 @@ class Evaluator:
         self.loop_depth = 0
         self.func_depth += 1
         try:
-            if parameters is not None:
+            if parameters is not None and not direct:
                 for parameter in parameters:
                     frame[parameter.name] = (
                         supplied[parameter.name]
                         if parameter.name in supplied
-                        else self.eval_expression(parameter.default.root_expr)
+                        else (yield self._expression_steps(parameter.default.root_expr))
                     )
             try:
-                self.eval_block(callee.body)
+                yield self._block_steps(callee.body)
             except _ReturnSignal as sig:
                 return sig.value
         finally:
@@ -1414,3 +1502,40 @@ class Evaluator:
             self.loop_depth = saved_loop_depth
             self.func_depth -= 1
         return 0
+
+    # Public stage APIs drive the same resumable frames used for nested execution.
+    def eval_program(self):
+        return _run_steps(self._program_steps())
+
+    def eval_construct(self, root):
+        return _run_steps(self._construct_steps(root))
+
+    def eval_expression(self, root):
+        return _run_steps(self._expression_steps(root))
+
+    def eval_block(self, root):
+        return _run_steps(self._block_steps(root))
+
+    def eval_if(self, root):
+        return _run_steps(self._if_steps(root))
+
+    def eval_for(self, root):
+        return _run_steps(self._for_steps(root))
+
+    def eval_while(self, root):
+        return _run_steps(self._while_steps(root))
+
+    def eval_return(self, root):
+        return _run_steps(self._return_steps(root))
+
+    def eval_assignments(self, root):
+        return _run_steps(self._assignments_steps(root))
+
+    def _eval_assignment(self, left_hand, op, location, evaluate_rhs):
+        return _run_steps(self._assignment_steps(left_hand, op, location, evaluate_rhs))
+
+    def _invoke_callable(self, callee, args, metadata, keyword_names=()):
+        return _run_steps(self._invoke_steps(callee, args, metadata, keyword_names))
+
+    def eval_call(self, callee, args, meta_data, keyword_names=()):
+        return _run_steps(self._call_steps(callee, args, meta_data, keyword_names))

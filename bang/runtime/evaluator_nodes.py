@@ -1,5 +1,5 @@
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from bang.parsing.parser_nodes import BlockNode, ParameterNode
 
@@ -12,6 +12,18 @@ class runtime_function:
     parameters: tuple[ParameterNode, ...] | None = None
     name: str | None = None
     line: int = 1
+    signature: tuple = field(init=False, repr=False)
+    parameter_names: tuple = field(init=False, repr=False)
+    positional_only_fast: bool = field(init=False, repr=False)
+
+    def __post_init__(self):
+        self.signature = tuple(
+            (parameter.name, parameter.default is not None) for parameter in self.parameters or ()
+        )
+        self.parameter_names = tuple(name for name, _ in self.signature)
+        self.positional_only_fast = self.params_name is None and all(
+            not has_default for _, has_default in self.signature
+        )
 
     def __deepcopy__(self, memo):
         return self

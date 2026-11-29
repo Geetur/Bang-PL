@@ -27,7 +27,7 @@ SPECS = {
     "len": BuiltinSpec(options=("where",), callbacks=("where",)),
     "int": BuiltinSpec(options=("base",)),
     "input": BuiltinSpec(
-        required=(), options=("strip",), booleans=("strip",), aliases=(("prompt", "input"),)
+        required=(), options=("strip", "eof"), booleans=("strip",), aliases=(("prompt", "input"),)
     ),
     "sum": BuiltinSpec(options=("initial", "transform"), callbacks=("transform",)),
     "set": BuiltinSpec(
@@ -97,7 +97,7 @@ SPECS = {
         required=("input", "key"),
         callbacks=("key",),
     ),
-    "read": BuiltinSpec(options=("lines",), booleans=("lines",)),
+    "read": BuiltinSpec(required=(), options=("lines",), booleans=("lines",)),
     "write": BuiltinSpec(
         parameters=("input", "path"),
         required=("input", "path"),

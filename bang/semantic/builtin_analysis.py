@@ -212,6 +212,8 @@ def infer_builtin(checker, root, name, arguments):
         checker._invalidate_call_facts()
     if name in ("print", "len", "int", "float", "any", "all", "assert", "write"):
         return NumberType(None)
+    if name == "input" and "eof" in options and type(options["eof"]) is not StringType:
+        return DynamicType()
     if name in ("input", "str", "join"):
         return StringType(None)
     if name in ("map", "filter", "sort", "range", "enumerate", "zip", "items", "array"):

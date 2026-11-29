@@ -1,6 +1,7 @@
 """End-to-end regressions that assert output, errors, and scope cleanup."""
 
 import contextlib
+import errno
 import io
 import json
 import os
@@ -35,7 +36,7 @@ def run_documented_program(path):
     )
 
 
-def compile_program(code, *, analyze=True):
+def compile_program(code, *, analyze=True, **runtime_options):
     with tempfile.TemporaryDirectory() as directory:
         source = Path(directory) / "program.bang"
         source.write_text(code, encoding="utf-8")
@@ -46,7 +47,7 @@ def compile_program(code, *, analyze=True):
         roots = ControlFlowParser(lexer.text, parser.post_SYA).blockenize()
         if analyze:
             SemanticAnalysis(lexer.text, roots).walk_program()
-        return Evaluator(lexer.text, roots)
+        return Evaluator(lexer.text, roots, **runtime_options)
 
 
 class RegressionTests(unittest.TestCase):
@@ -1784,6 +1785,244 @@ class RegressionTests(unittest.TestCase):
             self.assertEqual(len(evaluator.scope_stack), 1)
             self.assertEqual(evaluator.func_depth, 0)
             self.assertEqual(evaluator.loop_depth, 0)
+
+
+class IORuntimeTests(unittest.TestCase):
+    def run_code(self, source, *, stdin="", **options):
+        evaluator = compile_program(source, **options)
+        output = io.StringIO()
+        stream = io.StringIO(stdin)
+        with patch("sys.stdin", stream), contextlib.redirect_stdout(output):
+            evaluator.eval_program()
+        self.assertFalse(stream.closed)
+        self.assertEqual((len(evaluator.scope_stack), evaluator.func_depth, evaluator.loop_depth),
+                         (1, 0, 0))
+        return evaluator, output.getvalue()
+
+    def test_stdin_reads_are_eager_portable_and_do_not_run_during_checking(self):
+        with patch("sys.stdin") as stream:
+            evaluator = compile_program("text=read{}")
+            stream.read.assert_not_called()
+        evaluator, _ = self.run_code("text=read{}; rest=read{}", stdin="é\r\na\r\nb\n")
+        self.assertEqual(evaluator.scope_stack[0]["text"], "é\r\na\r\nb\n")
+        self.assertEqual(evaluator.scope_stack[0]["rest"], "")
+
+    def test_stdin_line_mode_preserves_blank_lines_and_other_unicode_separators(self):
+        for text, expected in (("", []), ("\n", [""]), ("a\n\n", ["a", ""]),
+                               ("a\r\n\r\nb\rc\n", ["a", "", "b", "c"]),
+                               ("a\u2028b", ["a\u2028b"])):
+            with self.subTest(text=text):
+                evaluator, _ = self.run_code("rows=read{lines=true}", stdin=text)
+                self.assertEqual(evaluator.scope_stack[0]["rows"], expected)
+
+    def test_input_and_read_share_the_existing_text_stream(self):
+        evaluator, _ = self.run_code(
+            "first=input{}; rest=read{}; eof=input{eof=none}", stdin="first\nsecond\nthird\n"
+        )
+        self.assertEqual(evaluator.scope_stack[0]["first"], "first")
+        self.assertEqual(evaluator.scope_stack[0]["rest"], "second\nthird\n")
+        self.assertEqual(evaluator.scope_stack[0]["eof"], 0)
+
+    def test_input_eof_option_allows_streaming_without_losing_blank_lines(self):
+        evaluator, _ = self.run_code(
+            "rows=[]; while true; line=input{eof=none}; "
+            "if line==none; break; end; rows+=[line]; end",
+            stdin="a\n\nb\n",
+        )
+        self.assertEqual(evaluator.scope_stack[0]["rows"], ["a", "", "b"])
+        evaluator, _ = self.run_code("fallback=[]; result=input{eof=fallback}")
+        self.assertIs(evaluator.scope_stack[0]["result"], evaluator.scope_stack[0]["fallback"])
+
+    def test_eof_fallback_is_an_eager_argument_and_does_not_mask_stream_errors(self):
+        evaluator, _ = self.run_code(
+            "n=0; fn fallback {}; n+=1; return 99; end; result=input{eof=fallback{}}",
+            stdin="hello\n",
+        )
+        self.assertEqual(evaluator.scope_stack[0]["result"], "hello")
+        self.assertEqual(evaluator.scope_stack[0]["n"], 1)
+        evaluator = compile_program("input{eof=none}")
+        with patch("builtins.input", side_effect=OSError(errno.EIO, "host-specific text")):
+            with self.assertRaises(EvaluatorError) as caught:
+                evaluator.eval_program()
+        self.assertIn("could not read standard input", caught.exception.msg)
+        self.assertNotIn("host-specific text", caught.exception.msg)
+
+    def test_filesystem_permissions_apply_to_aliases_fields_returns_and_callbacks(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "keep.txt"
+            path.write_bytes(b"keep")
+            quoted = json.dumps(str(path))
+            sources = (
+                f"read{{{quoted}}}",
+                f"alias=read; alias{{input={quoted}}}",
+                f"data Box [f]; box=Box{{read}}; box.f{{{quoted}}}",
+                f"fn getter {{}} return read; getter{{}}{{{quoted}}}",
+                f"map{{[{quoted}],transform=read}}",
+                f'write{{"changed",path={quoted}}}',
+                f'alias=write; alias{{"changed",path={quoted},append=true}}',
+            )
+            for source in sources:
+                with self.subTest(source=source):
+                    evaluator = compile_program(source, allow_fs=False)
+                    with patch("builtins.open", side_effect=AssertionError("file was opened")):
+                        with self.assertRaises(EvaluatorError) as caught:
+                            evaluator.eval_program()
+                    self.assertIn("filesystem access is disabled", caught.exception.msg)
+                    self.assertEqual(path.read_bytes(), b"keep")
+                    self.assertEqual((len(evaluator.scope_stack), evaluator.func_depth), (1, 0))
+
+    def test_restricted_execution_still_allows_stdin_and_user_shadowing(self):
+        evaluator, _ = self.run_code(
+            "first=input{}; rows=read{lines=true}; "
+            "fn local {}; read=fn {} return 42; return read{}; end; custom=local{}",
+            stdin="first\na\nb\n", allow_fs=False,
+        )
+        self.assertEqual(evaluator.scope_stack[0]["rows"], ["a", "b"])
+        self.assertEqual(evaluator.scope_stack[0]["custom"], 42)
+
+    def test_filesystem_errors_have_portable_messages_and_source_locations(self):
+        cases = (
+            (FileNotFoundError(errno.ENOENT, "raw missing message"), "does not exist"),
+            (PermissionError(errno.EACCES, "raw permission message"), "permission denied"),
+            (IsADirectoryError(errno.EISDIR, "raw directory message"), "directory"),
+            (OSError(errno.ENOSPC, "raw disk message"), "no space"),
+            (OSError(123456, "raw unknown message"), "I/O operation failed"),
+        )
+        for error, message in cases:
+            for source in ('read{"missing"}', 'write{"text",path="missing"}'):
+                evaluator = compile_program(source)
+                with self.subTest(error=error, source=source):
+                    with patch("builtins.open", side_effect=error):
+                        with self.assertRaises(EvaluatorError) as caught:
+                            evaluator.eval_program()
+                    self.assertIn(message, caught.exception.msg)
+                    self.assertNotIn("[Errno", str(caught.exception))
+                    self.assertNotIn("raw ", str(caught.exception))
+                    self.assertEqual(caught.exception.row, 1)
+
+    def test_failed_encoding_and_denied_writes_do_not_truncate_files(self):
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / "keep.txt"
+            path.write_bytes(b"keep")
+            source = 'write{read{},path=' + json.dumps(str(path)) + '}'
+            evaluator = compile_program(source)
+            with patch("sys.stdin", io.StringIO("\ud800")):
+                with self.assertRaises(EvaluatorError) as caught:
+                    evaluator.eval_program()
+            self.assertIn("cannot be encoded", caught.exception.msg)
+            self.assertEqual(path.read_bytes(), b"keep")
+
+    def test_closed_stdin_produces_a_bang_diagnostic(self):
+        stream = io.StringIO()
+        stream.close()
+        evaluator = compile_program("read{}")
+        with patch("sys.stdin", stream), self.assertRaises(EvaluatorError) as caught:
+            evaluator.eval_program()
+        self.assertIn("closed stream", caught.exception.msg)
+
+    def test_deep_recursion_uses_explicit_frames_and_keeps_python_limit_unchanged(self):
+        previous = sys.getrecursionlimit()
+        evaluator, _ = self.run_code(
+            "fn count {n}; if n; result=count{n-1}; return result+1; end; return 0; end; "
+            "answer=count{1500}", max_call_depth=2000,
+        )
+        self.assertEqual(evaluator.scope_stack[0]["answer"], 1500)
+        self.assertEqual(sys.getrecursionlimit(), previous)
+
+    def test_default_depth_is_1024_and_limits_fail_cleanly(self):
+        self.assertEqual(Evaluator.MAX_CALL_DEPTH, 1024)
+        evaluator, _ = self.run_code(
+            "fn f {n}; if n; return f{n-1}; end; return 7; end; answer=f{1000}"
+        )
+        self.assertEqual(evaluator.scope_stack[0]["answer"], 7)
+        for options, depth in (({}, 1024), ({"max_call_depth": 12}, 12)):
+            evaluator = compile_program(
+                "fn f {n}; if n; return f{n-1}; end; return 0; end; f{1100}", **options
+            )
+            with self.subTest(depth=depth), self.assertRaises(EvaluatorError) as caught:
+                evaluator.eval_program()
+            self.assertIn(f"call depth exceeds the limit of {depth}", caught.exception.msg)
+            self.assertEqual((len(evaluator.scope_stack), evaluator.func_depth, evaluator.loop_depth),
+                             (1, 0, 0))
+
+    def test_recursion_through_builtin_callbacks_uses_the_same_frame_stack(self):
+        expressions = (
+            "map{[n-1],transform=f}[0]",
+            "reduce{[n-1],combine=fn {a,b} return f{b},initial=0}",
+            "sum{[n-1],transform=f}",
+            "sort{[n-1],key=f}[0]+1",
+            "any{[n-1],predicate=f}",
+            "all{[n-1],predicate=f}",
+            "len{[n-1],where=f}",
+            "filter{[n-1],predicate=f}[0]+1",
+            "min{[n-1],key=f}+1",
+            "max{[n-1],key=f}+1",
+            "len{set{[n-1],transform=f}}",
+            "len{counts{[n-1],key=f}}",
+            "len{group_by{[n-1],key=f}}",
+        )
+        for expression in expressions:
+            with self.subTest(expression=expression):
+                evaluator, _ = self.run_code(
+                    "fn f {n}; if n; return " + expression + "; end; return 1; end; "
+                    "answer=f{400}"
+                )
+                self.assertIn(evaluator.scope_stack[0]["answer"], (1, 400))
+
+    def test_defaults_and_complex_assignment_can_suspend_for_deep_calls(self):
+        evaluator, _ = self.run_code(
+            "fn f {n,x=n && f{n-1}} return x; answer=f{400}"
+        )
+        self.assertEqual(evaluator.scope_stack[0]["answer"], 0)
+        evaluator, _ = self.run_code(
+            "fn f {n}; if n; box=[0]; box[0]=f{n-1}+1; return box[0]; end; "
+            "return 0; end; answer=f{400}"
+        )
+        self.assertEqual(evaluator.scope_stack[0]["answer"], 400)
+
+    def test_deep_errors_and_interruptions_restore_all_execution_state(self):
+        for operation, expected in (("1/0", EvaluatorError), ("input{}", KeyboardInterrupt)):
+            evaluator = compile_program(
+                "fn f {n}; for i 1; if n; return f{n-1}; end; return " + operation + "; "
+                "end; end; f{400}"
+            )
+            with patch("builtins.input", side_effect=KeyboardInterrupt):
+                with self.subTest(operation=operation), self.assertRaises(expected):
+                    evaluator.eval_program()
+            self.assertEqual((len(evaluator.scope_stack), evaluator.func_depth, evaluator.loop_depth),
+                             (1, 0, 0))
+
+    def test_cli_permissions_stdin_and_configurable_depth(self):
+        root = Path(__file__).resolve().parents[2]
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "program.bang"
+
+            def invoke(code, *options, stdin=""):
+                source.write_text(code, encoding="utf-8")
+                return subprocess.run(
+                    [sys.executable, "-m", "bang", str(source), *options],
+                    cwd=root, input=stdin, capture_output=True, text=True,
+                    encoding="utf-8", timeout=15,
+                    env={**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
+                )
+
+            result = invoke("print{read{lines=true}}", "--no-fs", stdin="a\n\nb\n")
+            self.assertEqual((result.returncode, result.stdout, result.stderr),
+                             (0, "['a', '', 'b']\n", ""))
+            result = invoke('alias=read; alias{"missing"}', "--no-fs")
+            self.assertEqual(result.returncode, 4)
+            self.assertIn("filesystem access is disabled", result.stderr)
+            program = "fn f {n}; if n; return f{n-1}; end; return 7; end; print{f{1200}}"
+            result = invoke(program, "--max-call-depth", "1500")
+            self.assertEqual((result.returncode, result.stdout, result.stderr), (0, "7\n", ""))
+            result = invoke(program, "--max-call-depth", "12")
+            self.assertEqual(result.returncode, 4)
+            self.assertIn("limit of 12", result.stderr)
+            for invalid in ("0", "-1", "nope"):
+                result = invoke("0", "--max-call-depth", invalid)
+                self.assertEqual(result.returncode, 2)
+                self.assertIn("positive integer", result.stderr)
+                self.assertNotIn("Traceback", result.stderr)
 
 
 if __name__ == "__main__":
