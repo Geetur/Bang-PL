@@ -53,6 +53,196 @@ def compile_program(code, *, analyze=True, **runtime_options):
 
 
 class RegressionTests(unittest.TestCase):
+    def test_modulo_precedence_signs_arrays_and_compound_assignment(self):
+        self.assert_output(
+            'print{17%5,-17%5,17%-5,-17%-5,5.5%2,true%2}; '
+            'print{20%6*3,20*3%7,2**3%3,20%6%3,2+17%5}; '
+            'print{[5,8]%3,10%[3,4],[[5,7],[8,10]]%[2],[]%[3]}; '
+            'a=[23,12]; a%=5; print{a}; a[0]%=2; print{a}',
+            '2 3 -3 -2 1.5 1\n6 4 2 2 4\n'
+            '[2, 2] [1, 2] [[1, 1], [0, 0]] []\n[3, 2]\n[1, 2]\n',
+        )
+
+    def test_modulo_compound_assignment_evaluates_target_and_rhs_once_in_order(self):
+        self.assert_output(
+            'visits=[]; a=[23]; '
+            'fn target {}; append{visits,"base"}; return a; end; '
+            'fn index {}; append{visits,"index"}; return 0; end; '
+            'fn rhs {}; append{visits,"rhs"}; return 7; end; '
+            'target{}[index{}]%=rhs{}; print{a,visits}; print{f"mod={17%5}"}',
+            '[2] [\'base\', \'index\', \'rhs\']\nmod=2\n',
+        )
+
+    def test_modulo_tokens_preserve_spans_and_strings(self):
+        from bang.lexing.lexer_tokens import T_MODULO_ENUM_VAL, T_MODULO_ASSIGN_ENUM_VAL
+
+        evaluator = compile_program('x=17%5; x%=2; text="100%"')
+        with tempfile.TemporaryDirectory() as directory:
+            path = Path(directory) / 'mod.bang'
+            path.write_text('x=17%5; x%=2; text="100%"', encoding='utf-8')
+            tokens = Lexer(path).tokenizer()
+        actual = [(t.type_enum_id, t.value, t.column_start, t.column_end) for t in tokens
+                  if t.type_enum_id in (T_MODULO_ENUM_VAL, T_MODULO_ASSIGN_ENUM_VAL)]
+        self.assertEqual(actual, [(T_MODULO_ENUM_VAL, '%', 5, 6),
+                                  (T_MODULO_ASSIGN_ENUM_VAL, '%=', 10, 12)])
+        evaluator.eval_program()
+        self.assertEqual(evaluator.scope_stack[0]['text'], '100%')
+
+    def test_generated_integer_modulo_matches_floor_identity_1000_cases(self):
+        rng = random.Random(731019)
+        for trial in range(1000):
+            bits = (8, 64, 256, 512)[trial % 4]
+            left = rng.getrandbits(bits) * (-1 if rng.randrange(2) else 1)
+            right = (rng.getrandbits(bits // 2) or 1) * (-1 if rng.randrange(2) else 1)
+            with self.subTest(trial=trial, left=left, right=right):
+                evaluator = compile_program(f'a={left}; r=a%({right}); a%=({right})')
+                evaluator.eval_program()
+                values = evaluator.scope_stack[0]
+                self.assertEqual(values['r'], left % right)
+                self.assertEqual(values['a'], left % right)
+                self.assertEqual(left, (left // right) * right + values['r'])
+
+    def test_modulo_float_broadcast_shapes_and_invalid_values(self):
+        rng = random.Random(86170)
+        for trial in range(200):
+            left = rng.randrange(-10000, 10001) / 8
+            right = (rng.randrange(-1000, 1001) or 1) / 8
+            evaluator = compile_program(f'a=float{{"{left}"}}%float{{"{right}"}}')
+            evaluator.eval_program()
+            self.assertEqual(evaluator.scope_stack[0]['a'], left % right)
+        for code in ('none%2', '"x"%2', '2%error', '[1,"x"]%2', 'dict{}%2',
+                     '[]%["x"]', '[none]%[]'):
+            for analyze in (True, False):
+                with self.subTest(code=code, analyze=analyze):
+                    with self.assertRaises(SemanticError if analyze else EvaluatorError):
+                        compile_program(code, analyze=analyze).eval_program()
+        for code in ('1%0', '1%false', '[5,6]%[2,0]', '[1,2]%[3,4,5]'):
+            with self.subTest(code=code), self.assertRaises(EvaluatorError):
+                compile_program(code).eval_program()
+        self.assert_output('a=[7,8]; e=edit a; a%= [3,0]; end; '
+                           'print{e.ok,e.error.message,a}', '0 modulo by zero [7, 8]\n')
+
+    def test_modulo_handles_deep_arrays_and_rejects_cycles(self):
+        self.assert_output(
+            'a=17; for i 1500; a=[a]; end; b=a%5; '
+            'for i 1500; b=b[0]; end; print{b}; '
+            'a=[]; append{a,a}; e=edit a; a%=2; end; '
+            'print{e.ok,e.error.message}',
+            '2\n0 modulo arrays cannot contain cycles\n',
+        )
+
+    def test_abs_and_array_helpers_support_positional_named_and_alias_forms(self):
+        self.assert_output(
+            'a=[]; alias=a; first=append{input=a,value=none}; '
+            'second=extend{a,values=[2,3]}; removed=pop{input=a,index=1}; '
+            'last=pop{a}; print{a,alias,first,second,removed,last}; '
+            'print{abs{-17},abs{input=-2.5},map{[-3,0,2],abs}}; '
+            'add=append; add{a,4}; extend{a,"xy"}; print{a,pop{a,0}}',
+            '[none] [none] [none] [none] 2 3\n17 2.5 [3, 0, 2]\n'
+            '[4, \'x\', \'y\'] none\n',
+        )
+
+    def test_array_helpers_change_caller_arrays_and_invalidate_alias_facts(self):
+        self.assert_output(
+            'a=[]; alias=a; fn grow {xs}; append{xs,"a"}; extend{xs,["b","c"]}; end; '
+            'grow{a}; print{alias[2]+"!"}; result=append{a,"d"}; '
+            'append{result,"e"}; print{alias[4]+"!"}; '
+            'removed=pop{a,0}; print{removed,a}; extend{a,a}; print{a}',
+            'c!\ne!\na [\'b\', \'c\', \'d\', \'e\']\n'
+            '[\'b\', \'c\', \'d\', \'e\', \'b\', \'c\', \'d\', \'e\']\n',
+        )
+
+    def test_invalid_array_helper_calls_preserve_targets(self):
+        for code in ('abs{none}', 'abs{[]}', 'append{none,1}', 'extend{[],1}',
+                     'pop{[],index=1.5}', 'append{[]}', 'extend{[]}',
+                     'pop{[],unknown=0}', 'append{[],1,value=2}'):
+            for analyze in (True, False):
+                with self.subTest(code=code, analyze=analyze):
+                    with self.assertRaises(SemanticError if analyze else EvaluatorError):
+                        compile_program(code, analyze=analyze).eval_program()
+        for call in ('pop{a,99}', 'pop{a,-99}', 'extend{a,none}'):
+            evaluator = compile_program('a=[1,2]; '+call, analyze=False)
+            with self.subTest(call=call), self.assertRaises(EvaluatorError):
+                evaluator.eval_program()
+            self.assertEqual(evaluator.scope_stack[0]['a'], [1, 2])
+
+    def test_array_helper_edits_apply_undo_redo_and_track_aba(self):
+        self.assert_output(
+            'a=[1,2]; alias=a; e=edit a; append{a,3}; extend{a,[4,5]}; '
+            'removed=pop{a,0}; a[:]%=[3]; end; print{e.ok,a,e.after}; '
+            'r=apply{e}; print{r.ok,a,alias}; u=undo{r.receipt}; print{u.ok,a}; '
+            'redo=undo{u.receipt}; print{redo.ok,a}; '
+            'stale=edit a; a[0]=99; end; append{a,7}; pop{a}; '
+            'blocked=apply{stale}; print{blocked.ok,a}',
+            '1 [1, 2] [2, 0, 1, 2]\n1 [2, 0, 1, 2] [2, 0, 1, 2]\n'
+            '1 [1, 2]\n1 [2, 0, 1, 2]\n0 [2, 0, 1, 2]\n',
+        )
+
+    def test_array_helper_payload_identity_and_cycles_survive_edit_freezing(self):
+        evaluator = compile_program(
+            'a=[]; payload=[1]; e=edit a; append{a,payload}; append{a,a}; end; '
+            'r=apply{e}; actual=array{a}; view=e.after; u=undo{r.receipt}'
+        )
+        evaluator.eval_program()
+        v = evaluator.scope_stack[0]
+        self.assertTrue(v['r'])
+        self.assertTrue(v['u'])
+        self.assertEqual(v['a'], [])
+        self.assertIs(v['actual'][0], v['payload'])
+        self.assertIs(v['actual'][1], v['a'])
+        self.assertIs(v['view'][1], v['view'])
+
+    def test_array_helper_effects_require_declared_edit_targets_through_helpers(self):
+        for statement in ('append{other,2}', 'extend{other,[2]}', 'pop{other}',
+                          'helper{other}', 'map{[2],fn {x} return append{other,x}}'):
+            evaluator = compile_program(
+                'a=[0]; other=[1]; fn helper {xs}; append{xs,2}; end; '
+                f'e=edit a; append{{a,9}}; {statement}; end; continued=1'
+            )
+            evaluator.eval_program()
+            with self.subTest(statement=statement):
+                v = evaluator.scope_stack[0]
+                self.assertFalse(v['e'])
+                self.assertIn('undeclared target', v['e'].error.message)
+                self.assertEqual((v['a'], v['other'], v['continued']), ([0], [1], 1))
+
+    def test_generated_array_helper_edit_sequences_match_list_model_500_cases(self):
+        rng = random.Random(731852)
+        for trial in range(500):
+            initial = [rng.randrange(-20, 21) for _ in range(rng.randrange(5))]
+            expected, body = list(initial), []
+            for _ in range(8):
+                kind, value = rng.randrange(5), rng.randrange(-20, 21)
+                if kind == 0:
+                    body.append(f'append{{a,abs{{{value}}}}}')
+                    expected.append(abs(value))
+                elif kind == 1:
+                    body.append(f'extend{{a,[{value},{-value}]}}')
+                    expected.extend([value, -value])
+                elif kind == 2 and expected:
+                    index = rng.randrange(-len(expected), len(expected))
+                    body.append(f'pop{{a,index={index}}}')
+                    expected.pop(index)
+                elif kind == 3:
+                    body.append('extend{a,a}')
+                    expected.extend(list(expected))
+                else:
+                    divisor = value or 1
+                    body.append(f'a[:]%={divisor}')
+                    expected = [x % divisor for x in expected]
+            with self.subTest(trial=trial, body=body):
+                evaluator = compile_program(
+                    f'a={initial}; e=edit a; '+ '; '.join(body) + '; end; '
+                    'r=apply{e}; actual=array{a}; u=undo{r.receipt}'
+                )
+                evaluator.eval_program()
+                v = evaluator.scope_stack[0]
+                self.assertTrue(v['e'])
+                self.assertTrue(v['r'])
+                self.assertEqual(v['actual'], expected)
+                self.assertTrue(v['u'])
+                self.assertEqual(v['a'], initial)
+
     def test_standard_library_inputs_accept_positional_and_named_forms(self):
         cases = (
             ('enumerate', '["a","b"]', ',start=1', "[[1, 'a'], [2, 'b']]\n"),

@@ -192,6 +192,28 @@ def infer_builtin(checker, root, name, arguments):
         return DynamicType()
     if name in ("changes", "conflicts"):
         return ArrayType(None)
+    if name == "abs":
+        if type(options["input"]) not in (NumberType, BoolType, DynamicType):
+            checker._error("abs expects a number", root)
+        return NumberType(None)
+    if name in ("append", "extend", "pop"):
+        value = options["input"]
+        if type(value) not in (ArrayType, DynamicType):
+            checker._error(f"{name} expects an array input (got {type_name(value)})", root)
+        if name == "extend" and type(options["values"]) not in ITERABLES + (DynamicType,):
+            checker._error("extend values must be iterable", root)
+        if name == "pop" and "index" in options:
+            index = options["index"]
+            if type(index) is not DynamicType and (
+                type(index) not in (NumberType, BoolType)
+                or known(index) is not MISSING and type(known(index)) not in (int, bool)
+            ):
+                checker._error("pop index must be an integer", root)
+        if type(value) is DynamicType:
+            checker._invalidate_mutable_facts()
+        else:
+            checker._invalidate_mutable_facts([value])
+        return DynamicType() if name == "pop" or type(value) is DynamicType else value
     check_collection_helpers(checker, root, name, options)
     check_text_helpers(checker, root, name, options)
     for option in ("sep", "end") if name == "print" else ():

@@ -11,6 +11,7 @@ PLUS            = "+"
 MINUS           = "-"
 ASTERISK        = "*"
 SLASH           = "/"
+MODULO          = "%"
 ASSIGN          = "="
 NEGATE          = "!"
 
@@ -31,6 +32,7 @@ PLUS_ASSIGN     = "+="
 MINUS_ASSIGN    = "-="
 ASTERISK_ASSIGN = "*="
 SLASH_ASSIGN    = "/="
+MODULO_ASSIGN   = "%="
 EQ              = "=="
 NEQ             = "!="
 LT              = "<"
@@ -170,7 +172,7 @@ FieldName      ::= IDENT | KW_EDIT | ERROR_LIT ;
 #   - IndexExpr
 #   - FieldExpr
 #   - Destructure (nested lists of assignable targets)
-# Compound assignments (+=, -=, *=, /=) are also supported.
+# Compound assignments (+=, -=, *=, /=, %=) are also supported.
 Expression     ::= OrExpr ;
 
 # Assignments are statements: nested and chained assignments are rejected.
@@ -184,7 +186,7 @@ Assignable     ::= IDENT
 Destructure    ::= LBRACKET [ TargetList ] RBRACKET ;
 TargetList     ::= Assignable { COMMA Assignable } [ COMMA ] ;
 
-AssignOp       ::= ASSIGN | PLUS_ASSIGN | MINUS_ASSIGN | ASTERISK_ASSIGN | SLASH_ASSIGN ;
+AssignOp       ::= ASSIGN | PLUS_ASSIGN | MINUS_ASSIGN | ASTERISK_ASSIGN | SLASH_ASSIGN | MODULO_ASSIGN ;
 
 # Short-circuit logic
 OrExpr         ::= AndExpr { OR AndExpr } ;
@@ -200,7 +202,7 @@ RelExpr        ::= AddExpr { ( LT | LEQ | GT | GTEQ ) AddExpr } ;
 AddExpr        ::= MulExpr { ( PLUS | MINUS ) MulExpr } ;
 
 # Multiplicative (including floor division)
-MulExpr        ::= ExponentExpr { ( ASTERISK | SLASH | DSLASH ) ExponentExpr } ;
+MulExpr        ::= ExponentExpr { ( ASTERISK | SLASH | DSLASH | MODULO ) ExponentExpr } ;
 
 # Exponentiation (right-associative)
 ExponentExpr   ::= UnaryExpr { EXPO ExponentExpr } ;

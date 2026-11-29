@@ -49,6 +49,8 @@ from bang.lexing.lexer_tokens import (
     T_LT_ENUM_VAL,
     T_MINUS_ASSIGN_ENUM_VAL,
     T_MINUS_ENUM_VAL,
+    T_MODULO_ASSIGN_ENUM_VAL,
+    T_MODULO_ENUM_VAL,
     T_NEGATE_ENUM_VAL,
     T_NEQ_ENUM_VAL,
     T_NONE_ENUM_VAL,
@@ -200,6 +202,8 @@ class SemanticAnalysis:
     T_MINUS_ENUM_VAL = T_MINUS_ENUM_VAL  # -
     T_ASTERISK_ENUM_VAL = T_ASTERISK_ENUM_VAL  # *
     T_SLASH_ENUM_VAL = T_SLASH_ENUM_VAL  # /
+    T_MODULO_ENUM_VAL = T_MODULO_ENUM_VAL  # %
+    T_MODULO_ASSIGN_ENUM_VAL = T_MODULO_ASSIGN_ENUM_VAL  # %=
     T_ASSIGN_ENUM_VAL = T_ASSIGN_ENUM_VAL  # =
     T_NEGATE_ENUM_VAL = T_NEGATE_ENUM_VAL  # !
 
@@ -273,6 +277,7 @@ class SemanticAnalysis:
     }
 
     ARITH_OPS = {
+        T_MODULO_ENUM_VAL,
         T_PLUS_ENUM_VAL,
         T_MINUS_ENUM_VAL,
         T_ASTERISK_ENUM_VAL,
@@ -282,6 +287,7 @@ class SemanticAnalysis:
     }
 
     ASSIGNMENT_TO_NORMAL = {
+        T_MODULO_ASSIGN_ENUM_VAL: T_MODULO_ENUM_VAL,
         T_PLUS_ASSIGN_ENUM_VAL: T_PLUS_ENUM_VAL,
         T_MINUS_ASSIGN_ENUM_VAL: T_MINUS_ENUM_VAL,
         T_ASTERISK_ASSIGN_ENUM_VAL: T_ASTERISK_ENUM_VAL,
@@ -289,6 +295,7 @@ class SemanticAnalysis:
     }
 
     ARITH_ASSIGNMENTS = {
+        T_MODULO_ASSIGN_ENUM_VAL,
         T_PLUS_ASSIGN_ENUM_VAL,
         T_MINUS_ASSIGN_ENUM_VAL,
         T_SLASH_ASSIGN_ENUM_VAL,
@@ -690,6 +697,19 @@ class SemanticAnalysis:
         numeric = (self.NUMBER_TYPE_CLASS, self.BOOL_TYPE_CLASS)
         if dynamic in (lt, rt) or op in (self.T_AND_ENUM_VAL, self.T_OR_ENUM_VAL):
             return dynamic()
+        if op == T_MODULO_ENUM_VAL:
+            pending, seen = [left, right], set()
+            while pending:
+                fact = pending.pop()
+                if id(fact) in seen:
+                    continue
+                seen.add(id(fact))
+                if type(fact) is self.ARRAY_TYPE_CLASS:
+                    pending.extend(fact.value or ())
+                elif type(fact) not in numeric + (dynamic,):
+                    self._error("modulo operands must be numbers or numeric arrays", root)
+            return (self.ARRAY_TYPE_CLASS(None) if self.ARRAY_TYPE_CLASS in (lt, rt)
+                    else self.NUMBER_TYPE_CLASS(None))
         set_types = (self.SET_TYPE_CLASS, self.FROZEN_SET_TYPE_CLASS)
         if (
             lt in set_types

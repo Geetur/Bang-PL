@@ -58,6 +58,8 @@ from bang.lexing.lexer_tokens import (
     T_LT_ENUM_VAL,
     T_MINUS_ASSIGN_ENUM_VAL,
     T_MINUS_ENUM_VAL,
+    T_MODULO_ASSIGN_ENUM_VAL,
+    T_MODULO_ENUM_VAL,
     T_NEGATE_ENUM_VAL,
     T_NEQ_ENUM_VAL,
     T_NONE_ENUM_VAL,
@@ -137,6 +139,7 @@ _NUMBER_OPERATORS = {
     T_ASTERISK_ENUM_VAL: operator.mul,
     T_SLASH_ENUM_VAL: operator.truediv,
     T_DSLASH_ENUM_VAL: operator.floordiv,
+    T_MODULO_ENUM_VAL: operator.mod,
     T_EXPO_ENUM_VAL: operator.pow,
     T_LT_ENUM_VAL: operator.lt,
     T_LEQ_ENUM_VAL: operator.le,
@@ -251,6 +254,8 @@ class Evaluator:
     T_MINUS_ENUM_VAL = T_MINUS_ENUM_VAL  # -
     T_ASTERISK_ENUM_VAL = T_ASTERISK_ENUM_VAL  # *
     T_SLASH_ENUM_VAL = T_SLASH_ENUM_VAL  # /
+    T_MODULO_ENUM_VAL = T_MODULO_ENUM_VAL  # %
+    T_MODULO_ASSIGN_ENUM_VAL = T_MODULO_ASSIGN_ENUM_VAL  # %=
     T_ASSIGN_ENUM_VAL = T_ASSIGN_ENUM_VAL  # =
     T_NEGATE_ENUM_VAL = T_NEGATE_ENUM_VAL  # !
 
@@ -353,6 +358,7 @@ class Evaluator:
     }
 
     ARITH_OPS = {
+        T_MODULO_ENUM_VAL,
         T_PLUS_ENUM_VAL,
         T_MINUS_ENUM_VAL,
         T_ASTERISK_ENUM_VAL,
@@ -362,6 +368,7 @@ class Evaluator:
     }
 
     ARITH_ASSIGNMENTS = {
+        T_MODULO_ASSIGN_ENUM_VAL,
         T_PLUS_ASSIGN_ENUM_VAL,
         T_MINUS_ASSIGN_ENUM_VAL,
         T_SLASH_ASSIGN_ENUM_VAL,
@@ -373,6 +380,7 @@ class Evaluator:
     }
 
     ASSIGNMENT_TO_NORMAL_OPS = {
+        T_MODULO_ASSIGN_ENUM_VAL: T_MODULO_ENUM_VAL,
         T_PLUS_ASSIGN_ENUM_VAL: T_PLUS_ENUM_VAL,
         T_MINUS_ASSIGN_ENUM_VAL: T_MINUS_ENUM_VAL,
         T_SLASH_ASSIGN_ENUM_VAL: T_SLASH_ENUM_VAL,
@@ -1151,6 +1159,8 @@ class Evaluator:
                 if operation is not None:
                     if root.op in (T_SLASH_ENUM_VAL, T_DSLASH_ENUM_VAL) and right == 0:
                         self._error("division by zero", root.meta_data)
+                    if root.op == T_MODULO_ENUM_VAL and right == 0:
+                        self._error("modulo by zero", root.meta_data)
                     return self._checked_real_result(operation(left, right))
             return self._checked_real_result(self._apply_binary_values(root, left, right))
         except (TypeError, ValueError, ArithmeticError, RecursionError) as error:
@@ -1162,7 +1172,60 @@ class Evaluator:
                 root.meta_data.column_end,
             ) from error
 
+    def _modulo_values(self, root, left, right):
+        """Numeric modulo with recursive array broadcasting, without host recursion."""
+        # Validate even unpaired elements in an empty broadcast, consistently
+        # with checking. Repeated acyclic subarrays are fine; cycles are not.
+        checks, active, complete = [(left, False), (right, False)], set(), set()
+        while checks:
+            value, finished = checks.pop()
+            if type(value) is not list:
+                if type(value) not in _NUMBER_TYPES:
+                    self._error("modulo operands must be numbers or numeric arrays", root.meta_data)
+                continue
+            identity = id(value)
+            if finished:
+                active.remove(identity)
+                complete.add(identity)
+            elif identity in active:
+                self._error("modulo arrays cannot contain cycles", root.meta_data)
+            elif identity not in complete:
+                active.add(identity)
+                checks.append((value, True))
+                checks.extend((item, False) for item in value)
+        output = [None]
+        tasks = [(left, right, output, 0)]
+        while tasks:
+            a, b, target, position = tasks.pop()
+            ta, tb = type(a), type(b)
+            if ta is not list and tb is not list:
+                if b == 0:
+                    self._error("modulo by zero", root.meta_data)
+                target[position] = self._checked_real_result(operator.mod(a, b))
+                continue
+            if ta is list and tb is list:
+                if len(a) == len(b):
+                    pairs = list(zip(a, b))
+                elif len(a) == 1:
+                    pairs = [(a[0], item) for item in b]
+                elif len(b) == 1:
+                    pairs = [(item, b[0]) for item in a]
+                else:
+                    self._error(
+                        "array modulo requires equal lengths or a singleton operand", root.meta_data
+                    )
+            else:
+                pairs = [(item, b) for item in a] if ta is list else [(a, item) for item in b]
+            result = [None] * len(pairs)
+            target[position] = result
+            for i in range(len(pairs) - 1, -1, -1):
+                x, y = pairs[i]
+                tasks.append((x, y, result, i))
+        return output[0]
+
     def _apply_binary_values(self, root, left, right):
+        if root.op == T_MODULO_ENUM_VAL:
+            return self._modulo_values(root, left, right)
         T_PLUS_ENUM_VAL = self.T_PLUS_ENUM_VAL
         T_MINUS_ENUM_VAL = self.T_MINUS_ENUM_VAL
         T_ASTERISK_ENUM_VAL = self.T_ASTERISK_ENUM_VAL

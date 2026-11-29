@@ -73,6 +73,8 @@ class TokenType(IntEnum):
     T_FSTRING = 51  # interpolated string
     T_EDIT = 52  # staged edit block
     T_ERROR = 53  # error value / constructor
+    T_MODULO = 54  # %
+    T_MODULO_ASSIGN = 55  # %=
 
 
 T_PLUS_ENUM_VAL = TokenType.T_PLUS.value  # +
@@ -143,6 +145,8 @@ T_COLON_ENUM_VAL = TokenType.T_COLON.value
 T_FSTRING_ENUM_VAL = TokenType.T_FSTRING.value
 T_EDIT_ENUM_VAL = TokenType.T_EDIT.value
 T_ERROR_ENUM_VAL = TokenType.T_ERROR.value
+T_MODULO_ENUM_VAL = TokenType.T_MODULO.value
+T_MODULO_ASSIGN_ENUM_VAL = TokenType.T_MODULO_ASSIGN.value
 
 
 @dataclass(slots=True)
@@ -186,6 +190,7 @@ SYMBOLS = {
     "-": T_MINUS_ENUM_VAL,
     "*": T_ASTERISK_ENUM_VAL,
     "/": T_SLASH_ENUM_VAL,
+    "%": T_MODULO_ENUM_VAL,
     "=": T_ASSIGN_ENUM_VAL,
     "!": T_NEGATE_ENUM_VAL,
     # grouping and punctuation
@@ -204,6 +209,7 @@ SYMBOLS = {
     "-=": T_MINUS_ASSIGN_ENUM_VAL,
     "*=": T_ASTERISK_ASSIGN_ENUM_VAL,
     "/=": T_SLASH_ASSIGN_ENUM_VAL,
+    "%=": T_MODULO_ASSIGN_ENUM_VAL,
     "==": T_EQ_ENUM_VAL,
     "!=": T_NEQ_ENUM_VAL,
     "<": T_LT_ENUM_VAL,

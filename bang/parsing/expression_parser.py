@@ -44,6 +44,8 @@ from bang.lexing.lexer_tokens import (
     T_LT_ENUM_VAL,
     T_MINUS_ASSIGN_ENUM_VAL,
     T_MINUS_ENUM_VAL,
+    T_MODULO_ASSIGN_ENUM_VAL,
+    T_MODULO_ENUM_VAL,
     T_NEGATE_ENUM_VAL,
     T_NEQ_ENUM_VAL,
     T_NONE_ENUM_VAL,
@@ -210,6 +212,8 @@ class ExpressionParser:
     T_MINUS_ENUM_VAL = T_MINUS_ENUM_VAL  # -
     T_ASTERISK_ENUM_VAL = T_ASTERISK_ENUM_VAL  # *
     T_SLASH_ENUM_VAL = T_SLASH_ENUM_VAL  # /
+    T_MODULO_ENUM_VAL = T_MODULO_ENUM_VAL  # %
+    T_MODULO_ASSIGN_ENUM_VAL = T_MODULO_ASSIGN_ENUM_VAL  # %=
     T_ASSIGN_ENUM_VAL = T_ASSIGN_ENUM_VAL  # =
     T_NEGATE_ENUM_VAL = T_NEGATE_ENUM_VAL  # !
 
@@ -295,6 +299,7 @@ class ExpressionParser:
         T_ASTERISK_ENUM_VAL: 7,  # *
         T_SLASH_ENUM_VAL: 7,  # /
         T_DSLASH_ENUM_VAL: 7,  # //
+        T_MODULO_ENUM_VAL: 7,  # %
         # exponent
         T_EXPO_ENUM_VAL: 8,  # **
         # unary
@@ -335,12 +340,14 @@ class ExpressionParser:
                 T_ASTERISK_ENUM_VAL,
                 T_SLASH_ENUM_VAL,
                 T_DSLASH_ENUM_VAL,
+                T_MODULO_ENUM_VAL,
                 T_IN_ENUM_VAL,
                 T_DOT_ENUM_VAL,
             )
         },
     }
     ASSIGNMENT = {
+        T_MODULO_ASSIGN_ENUM_VAL,
         T_ASSIGN_ENUM_VAL,
         T_PLUS_ASSIGN_ENUM_VAL,
         T_MINUS_ASSIGN_ENUM_VAL,

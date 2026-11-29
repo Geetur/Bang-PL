@@ -437,6 +437,44 @@ class BuiltinLibrary:
     def do_array(self, bound, metadata):
         return self.iterable("array", bound.values.get("input", []), metadata)
 
+    def do_abs(self, bound, metadata):
+        value = bound.values["input"]
+        if type(value) not in (int, float, bool):
+            self.fail(f"abs expects a number (got {type_name(value)})", metadata)
+        return abs(value)
+
+    def _array_target(self, name, bound, metadata):
+        target = bound.values["input"]
+        if type(target) is not list:
+            self.fail(f"{name} expects an array input (got {type_name(target)})", metadata)
+        return target
+
+    def do_append(self, bound, metadata):
+        target = self._array_target("append", bound, metadata)
+        self.evaluator._store_editable(
+            target, slice(len(target), None), [bound.values["value"]], metadata
+        )
+        return target
+
+    def do_extend(self, bound, metadata):
+        target = self._array_target("extend", bound, metadata)
+        # Snapshot before mutation, including self-extension and shared aliases.
+        values = self.iterable("extend", bound.values["values"], metadata)
+        self.evaluator._store_editable(target, slice(len(target), None), values, metadata)
+        return target
+
+    def do_pop(self, bound, metadata):
+        target = self._array_target("pop", bound, metadata)
+        index = bound.values.get("index", -1)
+        if type(index) not in (int, bool):
+            self.fail("pop index must be an integer", metadata)
+        position = index if index >= 0 else len(target) + index
+        if not 0 <= position < len(target):
+            self.fail("pop index is out of range", metadata)
+        result = target[position]
+        self.evaluator._store_editable(target, slice(position, position + 1), [], metadata)
+        return result
+
     def do_str(self, bound, metadata):
         return format_value(bound.values["input"])
 
