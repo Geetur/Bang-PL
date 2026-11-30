@@ -19,15 +19,13 @@ This repository contains the language's from-scratch reference implementation, e
 5. [Getting Started](#getting-started)
 6. [Running Bang Code](#running-bang-code)
 7. [Examples!](#examples)
-8. [None and Error Values](#none-and-error-values)
-9. [Edits](#edits)
-10. [Stabilized Behavior](#stabilized-behavior)
-11. [Function Arguments](#function-arguments)
-12. [Running the Test-Suite](#running-the-test-suite)
-13. [Extending the Language](#extending-the-language)
-14. [Project Roadmap](#project-roadmap)
-15. [Contributing](#contributing)
-16. [License](#license)
+8. [Edits](#10-edits)
+9. [Semantic Behavior](#semantic-behavior)
+10. [Running the Test-Suite](#running-the-test-suite)
+11. [Extending the Language](#extending-the-language)
+12. [Project Roadmap](#project-roadmap)
+13. [Contributing](#contributing)
+14. [License](#license)
 
 ---
 
@@ -347,17 +345,6 @@ print{values[::-1]}  # [5, 4, 3, 2, 1, 0]
 print{values[::2]}   # [0, 2, 4]
 ```
 
-Slice stops are exclusive. Negative indexes count from the end, bounds beyond the
-collection are clamped, and a zero step is an error. Strings support the same slice
-reads. Array slices make a shallow copy. Array slice assignment can resize a
-contiguous selection; stepped replacement must supply exactly the selected length.
-
-Keep slices in separate brackets: `grid[1][::-1]`. Mixed selectors such as
-`grid[:,1]` are rejected; comma indexing does not implicitly select columns.
-`grid[1,]` means `grid[1]`, consistent with trailing commas in calls and arrays.
-
-Newlines inside balanced `{}`, `[]`, and `()` continue the current expression.
-Commas still separate values; semicolons separate statements only outside groups.
 Destructuring works directly in loops:
 
 ```bang
@@ -379,19 +366,6 @@ print{"first\nsecond"}       # two output lines
 print{"a quote: \"; a backslash: \\"}
 ```
 
-Interpolation fields contain Bang expressions and evaluate once, left to right.
-Each result is formatted before the next field runs. Use `{{` and `}}` for literal
-braces in an interpolated string. Formatting directives such as `:02` and `!r` are
-not supported. Strings occupy one source line; use `\n` to include a newline value.
-
-Supported escapes are `\n`, `\r`, `\t`, `\b`, `\f`, `\v`, `\"`, `\'`, and `\\`.
-Unknown escapes are errors, including `\x41` and `\u0041`; write UTF-8 characters
-directly. Escape a literal backslash: `"\\x41"` contains the literal text `\x41`.
-
-Functions print as `<fn square>` or `<anonymous fn at line 12>`, builtins as
-`<builtin len>`, and records as `Point{x=1, y=2}`. Containers use the same formatting
-for nested values, with quoted strings and `...` to mark cycles.
-
 ### 9. Builtins: input plus named options
 
 Pass the input first, or name it explicitly. Both forms have the same behavior:
@@ -405,11 +379,6 @@ print{map{values, transform=fn {x} return x*x}}              # [9, 1, 9, 4]
 print{filter{input=values, predicate=fn {x} return x>1}}      # [3, 3, 2]
 print{reduce{values, combine=fn {a,b} return a+b, initial=0}} # 9
 ```
-
-Named options modify behavior without becoming input data or assigning caller
-variables. Unknown options, duplicate inputs, and conflicting aliases are errors.
-Options follow positional arguments. Boolean options accept `true`/`false` or
-numeric `1`/`0`; omit an optional callback to disable it.
 
 | Builtin | Input and options |
 |---|---|
@@ -447,12 +416,6 @@ numeric `1`/`0`; omit an optional callback to disable it.
 | `compose` | Two edits (`input`, `other`); combines an ordered predecessor and successor. |
 | `conflicts` | One edit checks current state; two edits check compatibility. `sequential=true` checks composition. |
 
-`sum` and `set` require an iterable when an input is supplied. Write
-`sum{[1,2,3]}` and `set{[1,2,3]}`. Scalar and variadic inputs such as `sum{1,2,3}`
-are rejected; `sum{[]}` is zero, and `set{}` remains the empty-set constructor.
-Strings iterate over characters, dictionaries over keys, and arrays/sets/frozen
-sets over their elements. To make a set containing one string or record, put it
-in an array first.
 
 ```bang
 print{int{"ff", base=16}, int{input="0xff", base=0}} # 255 255
@@ -461,100 +424,7 @@ print{dict{input=["a","b"], values=[1,2]}}
 print{[1,2,3], spread=true, sep=" | ", end="!\n"}    # 1 | 2 | 3!
 ```
 
-Printing an array normally keeps its brackets; `spread=true` prints its items
-instead. Sorting returns a new array by default. `in_place=true` requires one
-array and updates that array and its aliases after sorting succeeds. Key
-functions run once per item; equal keys retain input order.
-
-Frozen sets are immutable containers and can be dictionary keys or members of
-other sets. Their readable display is `frozen{...}`; construct them with
-`set{input=values, frozen=true}`. This freezes the container, not mutable records
-held inside it. Set union/difference preserve the left operand's mutable or
-frozen kind.
-
-Callback-driven builtins snapshot the input's outer contents, preserve nested
-references, and traverse in iteration order. A callback failure skips later
-items. Callback effects persist normally and are not rolled back. Dictionaries
-iterate in insertion order; sets have no promised iteration order.
-
-Input-first functional calls are preferred. The old callback-first forms remain
-valid when unambiguous: `map{callback, values}`, `filter{callback, values}`, and
-`reduce{callback, values, initial}`. Callbacks use ordinary Bang binding. For a
-reduction, `combine` takes two arguments; use `fn {a,b} return a+b` rather than
-the now single-input `sum` builtin. An empty reduction needs an explicit initial
-value, which is returned unchanged.
-
-```bang
-names = ["Ada", "Lin"]
-scores = [42, 37]
-for [name, score] zip{[names, scores]}
-    print{f"{name}: {score}"}
-end
-print{enumerate{names, start=1}}
-print{any{scores, predicate=fn {score} return score>40}}
-print{all{scores, predicate=fn {score} return score>=0}}
-print{counts{"abaca"}, group_by{["a", "bb", "c"], key=len}}
-print{join{map{scores, transform=str}, sep=", "}}
-assert{get{dict{"score", 42}, key="score", default=0} == 42}
-```
-
-`enumerate`, `zip`, `items`, and `array` return ordinary eager arrays. Their nested
-values remain shared references. `any` and `all` snapshot the input's outer
-contents, then stop invoking the predicate once the result is known. Empty input
-gives `any{[]} == 0` and `all{[]} == 1`. Callback results for `counts` and
-`group_by` must be hashable; keys keep their first-occurrence order.
-
-Use `read{"input.txt"}` to read whole UTF-8 text, or
-`read{input="input.txt", lines=true}` for lines without their endings.
-`write{"hello\n", path="output.txt"}` creates or overwrites a UTF-8 file;
-`append=true` appends and also creates a missing file. Paths are relative to the
-process working directory unless absolute. Parent directories are not created.
-File errors are Bang diagnostics. `write` returns a byte count, so writing `"é"`
-returns 2. Whole-text reads preserve line endings; line mode recognizes LF, CRLF,
-and CR, retains blank lines, and discards a final line-ending-only empty element.
-An empty file produces an empty line array.
-
-`str` shares the print/interpolation formatter, including numeric booleans and distinct `none`/error
-output and cycle handling. `float` accepts decimal and exponent notation, rejects
-underscores/non-ASCII digits/non-finite results, and limits strings to 4,300
-digits. `assert` returns `none` when successful. Its message and `get`'s default
-are ordinary eagerly evaluated arguments, even when unused.
-
-```bang
-name = input{prompt="Name: ", strip=true}
-score = int{input{"Score: "}}
-print{f"{name} scored {score} points"}
-```
-
-`input` removes the final newline. EOF is a diagnostic unless `eof=value` is
-supplied; stream failures remain errors. The EOF value is an ordinary eagerly
-evaluated argument and is returned unchanged. Blank lines still return `""`.
-
-For portable redirected input, use `read{}` for the remaining stdin text or
-`read{lines=true}` for its lines. No platform-specific path is needed. Stdin
-uses the current text stream's encoding and newline handling. Bang does not
-close or reconfigure that stream, so `input{}` and `read{}` can be mixed. UTF-8
-file reads continue to preserve exact line endings.
-
-To process one line at a time, including blank lines:
-
-```bang
-rows = []
-while true
-    line = input{eof=none}
-    if line == none
-        break
-    end
-    rows += [line]
-end
-print{rows}
-```
-
-`int` truncates numeric inputs toward zero and accepts signed ASCII integer strings
-with surrounding whitespace. Decimal points and underscores in strings are
-rejected. The limit is 4,300 digits in any base.
-
-## Edits
+## 10. Edits
 
 An edit lets you try a change before committing it. The block runs against an
 isolated snapshot; the original values stay available until `apply` succeeds.
@@ -580,156 +450,11 @@ end
 print{item.quantity}                 # 2
 ```
 
-The first runtime error stops staging immediately. Earlier staged writes are
-discarded, later statements are skipped, and execution continues after `end`:
-
-```bang
-values = [1]
-attempt = edit values
-    values[0] = 7
-    values[0] = 10 / 0
-    values[0] = 99
-end
-
-assert{!attempt.ok}
-print{attempt.error.message}         # division by zero
-print{values}                       # [1]
-result = apply{attempt}
-assert{!result.ok && result.error == attempt.error}
-```
-
-The error retains its message, source line, and location. Edit/error fields are
-read-only. Merging, subtracting, composing, inverting, or staging a successor
-from a failed edit preserves its error; a later successful change cannot erase
-it. For two failed operands, the left operand's error is retained. Recovery
-happens in the surrounding program, which can inspect the error and construct
-a fresh attempt. Syntax errors remain compilation errors, and Ctrl+C interrupts
-execution normally.
-
-`edit a, b` declares multiple targets. An identifier includes its binding and
-the data reachable from its value; a field/index expression selects an existing
-object. Aliases and cycles are preserved. Helper functions see staged values,
-and a function target includes its private captured state. Writes outside the
-declared targets are rejected. Printing, input, filesystem I/O, applying edits,
-and nesting edit blocks are rejected during staging, including through helpers.
-
-Independent edits can be combined using ordinary expressions:
-
-```bang
-data Point [x, y]
-point = Point{0, 0}
-horizontal = edit point
-    point.x = 4
-end
-vertical = edit point
-    point.y = 7
-end
-
-assert{!conflicts{horizontal, vertical}}
-both = horizontal + vertical
-assert{horizontal <= both}
-print{preview{both}}                 # Point{x=4, y=7}
-print{preview{both - horizontal}}    # Point{x=0, y=7}
-assert{apply{both}.ok}
-```
-
-`+` merges compatible plans and deduplicates identical writes. `-` removes an
-included plan when doing so preserves the remaining changes' dependencies.
-`==` compares plans; `<=` checks inclusion. Competing writes and changes to facts
-another edit read are conflicts. `conflicts{a,b}` returns diagnostic records;
-attempting to combine incompatible plans raises a Bang diagnostic.
-
-Use `edit previous` to build on an unapplied result, then `compose` to combine
-the ordered steps:
-
-```bang
-values = [1]
-first = edit values
-    values[0] += 2
-end
-second = edit first
-    values[0] *= 3
-end
-combined = compose{first, second}
-assert{apply{combined}.ok}
-print{values}                       # [9]
-```
-
-`second` is the successor step alone. It can also apply after `first` has
-successfully applied. It requires the predecessor's writes to be present.
-
-Applying validates all recorded reads and writes before committing. A stale
-edit returns `ok=0`, `receipt=none`, and conflict records without changing its
-targets. Even changing a tracked value away and back invalidates the old edit.
-`undo{receipt}` checks that reversal is still valid; its successful receipt can
-itself be undone to redo. Keep the receipt from the latest operation.
-
-For a valid edit, `preview{change}` / `change.after`, `change.before`, and
-`changes{change}` return detached data snapshots. A failed edit has no retained
-writes; its previews return the error value, and `changes` returns an empty
-array. `change.count` and `len{change}` count writes. Edit values, errors,
-results, and receipts are read-only. Functions retain their callable identity
-in previews, as they do in ordinary Bang copies.
-
-The reference interpreter tracks individual fields, existing dictionary keys,
-and array positions. Slices, resizing, in-place sorting, and dictionary key
-insertion are conservative structural changes. Collection builtins may record
-whole-graph reads, so some otherwise reasonable combinations are rejected.
-See [the semantics](LANGUAGE_SEMANTICS.md#edits) for the exact contract, result
-fields, limits, and scope rules.
-
-## Stabilized Behavior
+## Semantic Behavior
 
 [LANGUAGE_SEMANTICS.md](LANGUAGE_SEMANTICS.md) documents operator rules, evaluation order, closures, records, and diagnostic limits.
 
 A few rules are useful to know up front:
-
-* Booleans participate numerically: `true == 1` and `false == 0`. Every boolean prints as `1` or `0`, including predicates, nested data, and interpolation. `none` is a separate absence value and prints as `none`.
-* Array multiplication by an integer repeats each element; multiplication by a singleton array broadcasts an element-wise operation.
-* Captured assignments persist across function calls. Arrays and records retain their normal reference behavior when passed to functions.
-* Source files use UTF-8. The checker uses the facts it can establish; dynamic values remain subject to runtime checks.
-
-Builtin defaults live outside user scopes. Assigning a builtin name inside a
-function, loop, or branch creates a local user binding when no user binding of
-that name already exists. Ordinary captured user bindings still update normally,
-including a user-defined global that shadows a builtin.
-
-```bang
-fn example args
-    len = 42
-    return len
-end
-print{example{}, len{[1, 2, 3]}} # 42 3; the builtin remains available
-```
-
-## Function Arguments
-
-**Variadic argument array.** Use this form to receive all positional arguments in one array. The array parameter can have any valid identifier name.
-
-```bang
-fn collect args
-    return args
-end
-
-print{collect{1, 2, 3}} # [1, 2, 3]
-```
-
-**Argument array with named options.** Positional values stay in the array, while declared options bind separately by name.
-
-```bang
-fn total args {absolute = false}
-    value = sum{args}
-    if absolute && value < 0
-        value = -value
-    end
-    return value
-end
-
-print{total{1, -3}}                  # -2
-print{total{1, -3, absolute = true}} # 2
-```
-
-Options do not consume positional values. Their defaults can reference the argument array, such as `count = len{args}`.
 
 ## Running the Test-Suite
 
