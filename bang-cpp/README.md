@@ -27,9 +27,9 @@ cmake --build bang-cpp/build/cmake --parallel
 bang-cpp/build/cmake/bin/bang-vm examples/input2.bang
 ```
 
-The GCC build script also works without CMake. Link-time optimization is optional. It uses the original source
-only to regenerate the builtin signature table at build time. The VM can run
-after the executable is moved out of the repo.
+The GCC build script also works without CMake. Link-time optimization is
+optional. The build uses the original source only to regenerate the builtin
+signature table. The VM can run after the executable is moved out of the repo.
 
 ```sh
 python -B bang-cpp/tools/build.py
@@ -65,6 +65,10 @@ testing. It emits bytecode without invoking the Python evaluator. Run
 `tools/check.py` without `--native-source` to exercise this path.
 The previous VM and this build both accept the version 1 `.bbc` format.
 The register instructions are produced in memory after verification.
+
+`ci/check.sh` (`ci/check.ps1` on Windows) runs the generated-file check, build,
+and compatibility suites. `ci/sanitize.sh` repeats them under AddressSanitizer
+and UndefinedBehaviorSanitizer, including forced garbage collection.
 
 The results in `docs/verification/` describe the tested source snapshot,
 workloads, and platform. The native engine is experimental pending wider

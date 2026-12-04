@@ -6,6 +6,7 @@
 
 This repository contains the language's from-scratch reference implementation, examples, and correctness tests. Each stage is accessible on its own, making Bang a practical codebase for exploring how an interpreter works and extending it with new behavior.
 
+An experimental native implementation, the [C++23 bytecode VM](bang-cpp/README.md), runs the same programs from `bang-cpp/`.
 ![Bang programming language](Bang.png)
 
 ---
@@ -21,11 +22,12 @@ This repository contains the language's from-scratch reference implementation, e
 7. [Examples!](#examples)
 8. [Edits](#10-edits)
 9. [Semantic Behavior](#semantic-behavior)
-10. [Running the Test-Suite](#running-the-test-suite)
-11. [Extending the Language](#extending-the-language)
-12. [Project Roadmap](#project-roadmap)
-13. [Contributing](#contributing)
-14. [License](#license)
+10. [Native C++ VM](#native-c-vm)
+11. [Running the Test-Suite](#running-the-test-suite)
+12. [Extending the Language](#extending-the-language)
+13. [Project Roadmap](#project-roadmap)
+14. [Contributing](#contributing)
+15. [License](#license)
 
 ---
 
@@ -83,6 +85,8 @@ The expression parser uses shunting-yard parsing to resolve precedence and build
 | `bang/runtime/evaluator_nodes.py` | Represents runtime values and formats readable output, including cycles. |
 | `bang/cli.py` | Implements the `bang` command and diagnostic exit handling. |
 | `bang/tests/test_regressions.py` | Checks behavior across stages, including output, errors, and scope cleanup. |
+| `bang-cpp/` | Experimental C++23 bytecode VM with its own frontend, compiler, runtime, edit engine, and compatibility tools. |
+| `bang-cpp/docs/` | VM design notes, the implementation checkpoint, and verification and performance records. |
 
 ## Getting Started
 
@@ -454,7 +458,20 @@ print{item.quantity}                 # 2
 
 [LANGUAGE_SEMANTICS.md](LANGUAGE_SEMANTICS.md) documents operator rules, evaluation order, closures, records, and diagnostic limits.
 
-A few rules are useful to know up front:
+## Native C++ VM
+
+`bang-cpp/` contains `bang-vm`, an independent C++23 implementation that compiles Bang source to bytecode and runs it in one process. The Python package remains the reference engine, and the VM is checked against it for output, diagnostics, and final visible state. It is experimental: the verified build is Linux x86-64 with GCC 14.2 and GMP, while Windows/MSVC and the Boost backend still need platform validation.
+
+```sh
+python -B bang-cpp/tools/build.py
+bang-cpp/build/release/bang-vm examples/input2.bang
+```
+
+The VM accepts the same `--no-fs` and `--max-call-depth N` options as the `bang` command. It also provides `--compile`, `--bytecode`, and `--disassemble` for `.bbc` bytecode files, `--no-regions` to disable the register-instruction tier, and `--stats` for timing and garbage-collection counters.
+
+On the recorded benchmark workloads, the optimized VM beat CPython on 9 of 10 CPU workloads. See [bang-cpp/README.md](bang-cpp/README.md) for CMake builds and verification commands, [bang-cpp/docs/DESIGN.md](bang-cpp/docs/DESIGN.md) for execution tiers and fallback contracts, and [bang-cpp/docs/verification/PERFORMANCE.md](bang-cpp/docs/verification/PERFORMANCE.md) for the measurements.
+
+The VM is not part of `python -m pytest`. Run its compatibility checks separately with `bang-cpp/ci/check.sh` (`bang-cpp/ci/check.ps1` on Windows) and its sanitizer checks with `bang-cpp/ci/sanitize.sh`.
 
 ## Running the Test-Suite
 
@@ -497,7 +514,7 @@ Each stage can be inspected independently, while the regression suite checks tha
 ## Project Roadmap
 
 * Expand the standard library with useful builtins and consistent named options.
-* Explore a C++ or other native implementation of the evaluator.
+* Validate the C++ VM on Windows/MSVC and the Boost backend, and close its remaining CPython performance gap on ragged-array traversal.
 * Add a REPL with auto-completion.
 
 ## Contributing
