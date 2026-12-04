@@ -1,0 +1,4 @@
+# These adapters belong to the native build and compatibility harness.
+# Keep repository-wide Python lint and formatting scoped to the reference project.
+force-exclude = true
+extend-exclude = ["tools", "compat", "build", "results"]
