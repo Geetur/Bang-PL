@@ -1,0 +1,140 @@
+{
+  "cases": 14137,
+  "passed": 14137,
+  "failed": 0,
+  "seconds": 179.5545317049996,
+  "native_binary": "/workspace/scratch/94e796e685fc/bang_vm_implementation/Bang-PL-main/bang-cpp/build/release/bang-vm",
+  "native_sha256": "0436a4ed3e8a2340c9b7e4955f98e25fb6a40a0d7428c680b1c727d05b1e5a65",
+  "gc_stress": false,
+  "no_regions": false,
+  "native_source": true,
+  "asan_options": null,
+  "conflict_row_order_variations": 708,
+  "comparison_policy": {
+    "arrays": "ordered",
+    "sets": "unordered",
+    "builtin_conflict_collections": "all row contents and aliases match; enumeration order reported separately"
+  },
+  "reference_files_unchanged": 46,
+  "failures": [],
+  "regressions": {
+    "reference_methods": 218,
+    "reference_success": true,
+    "reference_details": "----------------------------------------------------------------------\nRan 218 tests in 179.334s\n\nOK\n",
+    "mirrored_programs": 14137,
+    "host_specific_methods": [
+      {
+        "method": "RegressionTests.test_builtin_input_keyword_matches_positional_input_with_options",
+        "reason": "host-specific setup/instrumentation: patch("
+      },
+      {
+        "method": "RegressionTests.test_cli_diagnostics_remove_the_sentinel_and_align_carets_after_tabs",
+        "reason": "host-specific setup/instrumentation: redirect_stderr"
+      },
+      {
+        "method": "RegressionTests.test_comma_indexing_reports_the_same_access_errors_as_chained_indexing",
+        "reason": "host-specific setup/instrumentation: redirect_stderr"
+      },
+      {
+        "method": "RegressionTests.test_dictionary_iteration_mutation_is_controlled",
+        "reason": "host-specific setup/instrumentation: redirect_stderr"
+      },
+      {
+        "method": "RegressionTests.test_file_errors_are_bang_diagnostics_and_invalid_options_do_not_truncate",
+        "reason": "host-specific setup/instrumentation: read{"
+      },
+      {
+        "method": "RegressionTests.test_input_reads_lines_and_reports_eof_without_a_python_traceback",
+        "reason": "host-specific setup/instrumentation: patch("
+      },
+      {
+        "method": "RegressionTests.test_multiline_cli_errors_keep_physical_line_numbers",
+        "reason": "host-specific setup/instrumentation: redirect_stderr"
+      },
+      {
+        "method": "RegressionTests.test_new_builtins_reject_invalid_shapes_options_and_duplicate_inputs",
+        "reason": "host-specific setup/instrumentation: read{"
+      },
+      {
+        "method": "RegressionTests.test_single_end_cli_reports_structure_errors_without_a_traceback",
+        "reason": "host-specific setup/instrumentation: redirect_stderr"
+      },
+      {
+        "method": "RegressionTests.test_slice_and_interpolation_cli_errors_point_into_the_original_source",
+        "reason": "host-specific setup/instrumentation: redirect_stderr"
+      },
+      {
+        "method": "RegressionTests.test_unavailable_trace_stream_preserves_execution_and_application_receipts",
+        "reason": "host-specific setup/instrumentation: patch("
+      },
+      {
+        "method": "RegressionTests.test_utf8_read_write_roundtrips_overwrite_append_and_line_modes",
+        "reason": "host-specific setup/instrumentation: read{"
+      },
+      {
+        "method": "EditTests.test_apply_commit_failure_rolls_back_values_and_revisions",
+        "reason": "host-specific setup/instrumentation: patch.object"
+      },
+      {
+        "method": "EditTests.test_commit_interruptions_restore_all_container_kinds_and_revisions",
+        "reason": "host-specific setup/instrumentation: patch.object"
+      },
+      {
+        "method": "EditTests.test_commit_revision_interruption_rolls_back_every_target",
+        "reason": "host-specific setup/instrumentation: patch.object"
+      },
+      {
+        "method": "EditTests.test_effects_in_defaults_and_live_queries_are_blocked",
+        "reason": "host-specific setup/instrumentation: redirect_stdout"
+      },
+      {
+        "method": "EditTests.test_effects_through_aliases_callbacks_and_root_selectors_are_blocked",
+        "reason": "host-specific setup/instrumentation: redirect_stdout"
+      },
+      {
+        "method": "EditTests.test_failed_edits_release_the_abandoned_graph",
+        "reason": "host-specific setup/instrumentation: gc.collect"
+      },
+      {
+        "method": "EditTests.test_freeze_failure_becomes_a_failed_value_without_partial_writes",
+        "reason": "host-specific setup/instrumentation: patch.object"
+      },
+      {
+        "method": "EditTests.test_generated_failures_discard_all_writes_and_keep_first_error_1000_cases",
+        "reason": "host-specific setup/instrumentation: read{"
+      },
+      {
+        "method": "EditTests.test_live_edit_handles_release_without_retaining_history",
+        "reason": "host-specific setup/instrumentation: gc.collect"
+      },
+      {
+        "method": "EditTests.test_merged_plans_obey_the_write_limit",
+        "reason": "host-specific setup/instrumentation: MAX_EDIT_"
+      },
+      {
+        "method": "EditTests.test_origin_metadata_is_private_and_does_not_retain_predecessor_plans",
+        "reason": "host-specific setup/instrumentation: gc.collect"
+      },
+      {
+        "method": "EditTests.test_readonly_origin_accumulation_is_bounded",
+        "reason": "host-specific setup/instrumentation: MAX_EDIT_"
+      },
+      {
+        "method": "EditTests.test_semantic_value_errors_are_deferred_to_edit_execution",
+        "reason": "host-specific setup/instrumentation: read{"
+      },
+      {
+        "method": "EditTests.test_staging_interruption_restores_scopes_and_data",
+        "reason": "host-specific setup/instrumentation: patch.object"
+      },
+      {
+        "method": "EditTests.test_staging_limits_include_empty_loops_objects_items_and_writes",
+        "reason": "host-specific setup/instrumentation: MAX_EDIT_"
+      },
+      {
+        "method": "DistinctValueTests.test_none_and_errors_print_in_bang_form",
+        "reason": "host-specific setup/instrumentation: redirect_stdout"
+      }
+    ]
+  }
+}

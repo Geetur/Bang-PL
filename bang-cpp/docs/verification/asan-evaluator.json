@@ -1,0 +1,21 @@
+{
+  "cases": 390,
+  "passed": 390,
+  "failed": 0,
+  "seconds": 14.489268731000266,
+  "native_binary": "/workspace/scratch/94e796e685fc/bang_vm_implementation/Bang-PL-main/bang-cpp/build/sanitize/bang-vm",
+  "native_sha256": "5e68df711d2091376c2c08758ead3568746c0040086c3000b0f586f5f0e418f2",
+  "gc_stress": false,
+  "no_regions": false,
+  "native_source": true,
+  "asan_options": "detect_leaks=0:halt_on_error=1",
+  "conflict_row_order_variations": 0,
+  "comparison_policy": {
+    "arrays": "ordered",
+    "sets": "unordered",
+    "builtin_conflict_collections": "all row contents and aliases match; enumeration order reported separately"
+  },
+  "reference_files_unchanged": 46,
+  "failures": [],
+  "regressions": null
+}

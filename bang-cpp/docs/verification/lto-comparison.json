@@ -1,0 +1,1611 @@
+{
+  "machine": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "cpu": "AMD EPYC 7763 64-Core Processor",
+  "cpython": "3.12.16 (main, Oct 26 2026, 14:08:45) [Clang 23.1.3 ]",
+  "native_version": "Bang native bytecode VM 0.1.0 (C++23, module ABI 1)",
+  "native_sha256": "6b44f03967a1e7e8c64b6bd597288f408875b42c1c6d19ace5bb2a627add6920",
+  "method": "Two warmups, random paired order, fresh state, no output in execution timings. GC and checks enabled.",
+  "reference_files_unchanged": 46,
+  "cases": {
+    "fib": {
+      "expected": 6765,
+      "bang_source": "fn fib {n}; if n<2; return n; end; return fib{n-1}+fib{n-2}; end; result=fib{20}",
+      "cpython_source": "def fib(n):\n    if n<2: return n\n    return fib(n-1)+fib(n-2)\nresult=fib(20)",
+      "bang_sha256": "9061e760f2b5130bcbb3cb3214840fe654c7ff6d5f4ce9704135f91dc407e713",
+      "execution": {
+        "native": {
+          "median_ns": 837959,
+          "mad_ns": 82766,
+          "samples_ns": [
+            1001086,
+            758700,
+            751826,
+            1160877,
+            895657,
+            897791,
+            854409,
+            1071178,
+            770973,
+            850322,
+            712723,
+            748871,
+            755193,
+            754251,
+            837959
+          ]
+        },
+        "reference": {
+          "median_ns": 434057716,
+          "mad_ns": 17037431,
+          "samples_ns": [
+            495824859,
+            410599686,
+            434057716,
+            422919509,
+            472928302,
+            464166793,
+            476842518,
+            425393362,
+            410882672,
+            427803860,
+            388778009,
+            437261228,
+            445061784,
+            446104515,
+            417020285
+          ]
+        },
+        "previous_native": {
+          "median_ns": 286319,
+          "mad_ns": 23624,
+          "samples_ns": [
+            322658,
+            286319,
+            262695,
+            491296,
+            216608,
+            209966,
+            208733,
+            276061,
+            262996,
+            290948,
+            293834,
+            291218,
+            294325,
+            892813,
+            215987
+          ]
+        },
+        "cpython": {
+          "median_ns": 1057472,
+          "mad_ns": 59151,
+          "samples_ns": [
+            1007288,
+            1329334,
+            1157561,
+            1030341,
+            1715793,
+            1308735,
+            1020112,
+            998321,
+            1043015,
+            1057472,
+            1085955,
+            986769,
+            1182038,
+            1030782,
+            1148945
+          ]
+        }
+      },
+      "bytecode_load": {
+        "median_ns": 440780,
+        "mad_ns": 60665,
+        "samples_ns": [
+          359738,
+          391587,
+          501445,
+          578650,
+          525150,
+          430451,
+          527785,
+          511684,
+          408860,
+          403560,
+          436943,
+          573109,
+          580314,
+          440780,
+          439588
+        ]
+      },
+      "vm_counters": {
+        "instructions": 65680,
+        "region_entries": 0,
+        "region_steps": 0,
+        "region_guard_exits": 0,
+        "collections": 0,
+        "live_objects": 53,
+        "peak_objects": 53,
+        "load_ns": 439588,
+        "run_ns": 837959
+      },
+      "reference_speedup": {
+        "paired_median": 532.9404168498767,
+        "bootstrap_95": [
+          503.10806964890946,
+          577.3379957596571
+        ],
+        "ratio_of_medians": 517.9939782256649
+      },
+      "previous_native_speedup": {
+        "paired_median": 0.3421621456342421,
+        "bootstrap_95": [
+          0.2577536609786398,
+          0.38973480951227035
+        ],
+        "ratio_of_medians": 0.3416861684163545
+      },
+      "cpython_speedup": {
+        "paired_median": 1.3666299414916254,
+        "bootstrap_95": [
+          1.243613595790771,
+          1.5396660929523587
+        ],
+        "ratio_of_medians": 1.2619615040831353
+      }
+    },
+    "integer_loop": {
+      "expected": 199990000,
+      "bang_source": "fn run {}; total=0; for i 20000; total+=i; end; return total; end; result=run{}",
+      "cpython_source": "def run():\n    total=0\n    for i in range(20000): total+=i\n    return total\nresult=run()",
+      "bang_sha256": "b8460af1b46e5d468c0ec948f218a83446ede443d68a67bdd0e06508b121f9a6",
+      "execution": {
+        "native": {
+          "median_ns": 33142,
+          "mad_ns": 1712,
+          "samples_ns": [
+            73197,
+            189908,
+            31430,
+            34485,
+            25018,
+            31469,
+            33884,
+            39444,
+            31990,
+            33142,
+            28824,
+            30788,
+            285448,
+            33333,
+            32732
+          ]
+        },
+        "reference": {
+          "median_ns": 116086747,
+          "mad_ns": 8657331,
+          "samples_ns": [
+            107268395,
+            118076788,
+            132257072,
+            106104961,
+            107429416,
+            131857290,
+            116086747,
+            113050817,
+            109048116,
+            97070148,
+            179027267,
+            123290994,
+            121903328,
+            90813428,
+            121432616
+          ]
+        },
+        "previous_native": {
+          "median_ns": 34796,
+          "mad_ns": 1512,
+          "samples_ns": [
+            40807,
+            32812,
+            35578,
+            31459,
+            33984,
+            36308,
+            66625,
+            33383,
+            34555,
+            31008,
+            35878,
+            31940,
+            66685,
+            34796,
+            35667
+          ]
+        },
+        "cpython": {
+          "median_ns": 622743,
+          "mad_ns": 42631,
+          "samples_ns": [
+            585232,
+            589340,
+            769259,
+            1292585,
+            1000644,
+            791070,
+            1052462,
+            622072,
+            608997,
+            614037,
+            687905,
+            622743,
+            833921,
+            580112,
+            599890
+          ]
+        }
+      },
+      "bytecode_load": {
+        "median_ns": 443194,
+        "mad_ns": 54903,
+        "samples_ns": [
+          481518,
+          528305,
+          388291,
+          794937,
+          384674,
+          446662,
+          368354,
+          479634,
+          502687,
+          547692,
+          394032,
+          421815,
+          361691,
+          426113,
+          443194
+        ]
+      },
+      "vm_counters": {
+        "instructions": 18,
+        "region_entries": 0,
+        "region_steps": 0,
+        "region_guard_exits": 0,
+        "collections": 0,
+        "live_objects": 54,
+        "peak_objects": 54,
+        "load_ns": 443194,
+        "run_ns": 32732
+      },
+      "reference_speedup": {
+        "paired_median": 3408.8188809002813,
+        "bootstrap_95": [
+          2724.430084300843,
+          4004.5145511238143
+        ],
+        "ratio_of_medians": 3502.7079536539736
+      },
+      "previous_native_speedup": {
+        "paired_median": 1.043890438904389,
+        "bootstrap_95": [
+          0.9122517036392634,
+          1.1319758192809417
+        ],
+        "ratio_of_medians": 1.0499064630981836
+      },
+      "cpython_speedup": {
+        "paired_median": 19.037105345420443,
+        "bootstrap_95": [
+          17.403534035340353,
+          24.47531021317213
+        ],
+        "ratio_of_medians": 18.79014543479573
+      }
+    },
+    "closure": {
+      "expected": 3000,
+      "bang_source": "fn make {}; n=0; fn next {}; n+=1; return n; end; return next; end; counter=make{}; result=0; for i 3000; result=counter{}; end",
+      "cpython_source": "def make():\n    n=0\n    def advance():\n        nonlocal n\n        n+=1\n        return n\n    return advance\ncounter=make()\nresult=0\nfor i in range(3000): result=counter()",
+      "bang_sha256": "a8ce6f7985d6cab8611008b68a57bbbadcf6d0ebaafdbb7760e109eb248b5c77",
+      "execution": {
+        "native": {
+          "median_ns": 179829,
+          "mad_ns": 1823,
+          "samples_ns": [
+            174810,
+            178196,
+            188244,
+            181652,
+            174980,
+            179829,
+            177044,
+            179107,
+            178716,
+            178997,
+            211127,
+            183435,
+            180610,
+            179849,
+            237587
+          ]
+        },
+        "reference": {
+          "median_ns": 59512850,
+          "mad_ns": 3866654,
+          "samples_ns": [
+            64205299,
+            60931693,
+            64396053,
+            72140476,
+            64222800,
+            63190928,
+            59512850,
+            55755532,
+            55206468,
+            58316848,
+            56093630,
+            53533266,
+            56725059,
+            55646196,
+            68125042
+          ]
+        },
+        "previous_native": {
+          "median_ns": 196410,
+          "mad_ns": 21190,
+          "samples_ns": [
+            328129,
+            1039047,
+            270951,
+            175220,
+            325914,
+            204045,
+            166834,
+            181442,
+            223541,
+            210927,
+            180720,
+            182194,
+            196410,
+            169088,
+            194005
+          ]
+        },
+        "cpython": {
+          "median_ns": 325142,
+          "mad_ns": 37270,
+          "samples_ns": [
+            455948,
+            315354,
+            441431,
+            287872,
+            413549,
+            411295,
+            325142,
+            283063,
+            300226,
+            292211,
+            289726,
+            403940,
+            341934,
+            458894,
+            294755
+          ]
+        }
+      },
+      "bytecode_load": {
+        "median_ns": 531061,
+        "mad_ns": 131999,
+        "samples_ns": [
+          835643,
+          454456,
+          713675,
+          432264,
+          2876709,
+          664672,
+          408209,
+          487749,
+          531061,
+          399062,
+          542582,
+          885398,
+          1142101,
+          481728,
+          378433
+        ]
+      },
+      "vm_counters": {
+        "instructions": 15023,
+        "region_entries": 3001,
+        "region_steps": 15002,
+        "region_guard_exits": 0,
+        "collections": 0,
+        "live_objects": 57,
+        "peak_objects": 57,
+        "load_ns": 378433,
+        "run_ns": 237587
+      },
+      "reference_speedup": {
+        "paired_median": 325.79790722749544,
+        "bootstrap_95": [
+          308.90613039683075,
+          351.39453592023534
+        ],
+        "ratio_of_medians": 330.94133871622483
+      },
+      "previous_native_speedup": {
+        "paired_median": 1.0874813133270582,
+        "bootstrap_95": [
+          0.9423307200469939,
+          1.4393606170714603
+        ],
+        "ratio_of_medians": 1.0922042607143454
+      },
+      "cpython_speedup": {
+        "paired_median": 1.836503919929509,
+        "bootstrap_95": [
+          1.6324910473359888,
+          2.3449937315399163
+        ],
+        "ratio_of_medians": 1.8080621034427151
+      }
+    },
+    "arrays": {
+      "expected": 6001000,
+      "bang_source": "values=range{2000}; result=sum{(values*3)+2}",
+      "cpython_source": "values=list(range(2000))\nresult=sum([x+2 for x in [x*3 for x in values]])",
+      "bang_sha256": "665a92d9c865674b3d0152036a56eb2091aec4cd5781ff51a0f65f751adc6c13",
+      "execution": {
+        "native": {
+          "median_ns": 75192,
+          "mad_ns": 4339,
+          "samples_ns": [
+            103244,
+            75742,
+            72015,
+            191632,
+            100610,
+            70903,
+            118052,
+            70853,
+            71103,
+            158448,
+            75192,
+            68969,
+            169890,
+            74340,
+            71304
+          ]
+        },
+        "reference": {
+          "median_ns": 3865120,
+          "mad_ns": 259739,
+          "samples_ns": [
+            3626481,
+            3084560,
+            3306478,
+            3312549,
+            4354733,
+            4090024,
+            3961502,
+            3891069,
+            3452894,
+            3692896,
+            7532258,
+            4971604,
+            3865120,
+            4036924,
+            3605381
+          ]
+        },
+        "previous_native": {
+          "median_ns": 76094,
+          "mad_ns": 1794,
+          "samples_ns": [
+            106781,
+            74170,
+            75051,
+            76094,
+            80150,
+            74300,
+            74030,
+            76433,
+            78468,
+            76744,
+            75633,
+            76484,
+            75683,
+            80591,
+            74160
+          ]
+        },
+        "cpython": {
+          "median_ns": 152277,
+          "mad_ns": 8325,
+          "samples_ns": [
+            152277,
+            139523,
+            160602,
+            154521,
+            145403,
+            150874,
+            163568,
+            145084,
+            141326,
+            156214,
+            136217,
+            147368,
+            191550,
+            249891,
+            197051
+          ]
+        }
+      },
+      "bytecode_load": {
+        "median_ns": 417196,
+        "mad_ns": 69541,
+        "samples_ns": [
+          343908,
+          385757,
+          545157,
+          843388,
+          356621,
+          1189992,
+          400675,
+          621541,
+          446011,
+          347655,
+          659462,
+          361872,
+          391658,
+          417196,
+          511023
+        ]
+      },
+      "vm_counters": {
+        "instructions": 12,
+        "region_entries": 0,
+        "region_steps": 0,
+        "region_guard_exits": 0,
+        "collections": 0,
+        "live_objects": 51,
+        "peak_objects": 51,
+        "load_ns": 511023,
+        "run_ns": 71304
+      },
+      "reference_speedup": {
+        "paired_median": 45.91374019301534,
+        "bootstrap_95": [
+          33.55726290109443,
+          54.91749114363542
+        ],
+        "ratio_of_medians": 51.403340780934144
+      },
+      "previous_native_speedup": {
+        "paired_median": 1.034258649413041,
+        "bootstrap_95": [
+          0.6270965337308982,
+          1.0787546046038983
+        ],
+        "ratio_of_medians": 1.0119959570167039
+      },
+      "cpython_speedup": {
+        "paired_median": 1.8420823321274855,
+        "bootstrap_95": [
+          1.3855589062447058,
+          2.1367280952311907
+        ],
+        "ratio_of_medians": 2.0251755505904883
+      }
+    },
+    "bigint": {
+      "expected": 480355000,
+      "bang_source": "result=0; value=2**90; for i 10000; result+=(value+i)%54321; end",
+      "cpython_source": "result=0\nvalue=2**90\nfor i in range(10000): result+=(value+i)%54321",
+      "bang_sha256": "98dd660b55b6a754eedc4fb9a4911975e3081fa116cd44057fde8118b0d03236",
+      "execution": {
+        "native": {
+          "median_ns": 203774,
+          "mad_ns": 7895,
+          "samples_ns": [
+            234261,
+            203774,
+            243930,
+            201640,
+            193054,
+            198705,
+            197612,
+            225925,
+            201911,
+            261603,
+            200849,
+            208823,
+            251834,
+            242307,
+            195879
+          ]
+        },
+        "reference": {
+          "median_ns": 109727676,
+          "mad_ns": 4888128,
+          "samples_ns": [
+            99197472,
+            97521745,
+            98430406,
+            109592381,
+            110669399,
+            120782151,
+            109727676,
+            107700207,
+            114615804,
+            109343141,
+            110490493,
+            128385380,
+            110343160,
+            101724792,
+            135877103
+          ]
+        },
+        "previous_native": {
+          "median_ns": 183415,
+          "mad_ns": 2624,
+          "samples_ns": [
+            183325,
+            188625,
+            293874,
+            186040,
+            185780,
+            207120,
+            183836,
+            182704,
+            179999,
+            175461,
+            182975,
+            183415,
+            180791,
+            181912,
+            188946
+          ]
+        },
+        "cpython": {
+          "median_ns": 1304417,
+          "mad_ns": 92384,
+          "samples_ns": [
+            1249764,
+            1534751,
+            1380120,
+            1674083,
+            1273739,
+            1407021,
+            1459229,
+            1304417,
+            1189691,
+            1212033,
+            1610784,
+            1268809,
+            1243943,
+            1243512,
+            1405618
+          ]
+        }
+      },
+      "bytecode_load": {
+        "median_ns": 396647,
+        "mad_ns": 26310,
+        "samples_ns": [
+          348025,
+          396647,
+          350450,
+          386658,
+          347043,
+          404862,
+          376399,
+          370428,
+          434979,
+          422957,
+          375727,
+          423598,
+          399593,
+          657919,
+          481376
+        ]
+      },
+      "vm_counters": {
+        "instructions": 40015,
+        "region_entries": 1,
+        "region_steps": 40002,
+        "region_guard_exits": 0,
+        "collections": 0,
+        "live_objects": 52,
+        "peak_objects": 52,
+        "load_ns": 481376,
+        "run_ns": 195879
+      },
+      "reference_speedup": {
+        "paired_median": 543.5051626661377,
+        "bootstrap_95": [
+          423.44851255650747,
+          573.2561822080869
+        ],
+        "ratio_of_medians": 538.4773131017696
+      },
+      "previous_native_speedup": {
+        "paired_median": 0.9110077720078268,
+        "bootstrap_95": [
+          0.7825673074049885,
+          0.962321423021538
+        ],
+        "ratio_of_medians": 0.9000902961123598
+      },
+      "cpython_speedup": {
+        "paired_median": 6.07600216451253,
+        "bootstrap_95": [
+          5.334921305723103,
+          7.175950459212064
+        ],
+        "ratio_of_medians": 6.40129260847802
+      }
+    },
+    "strings": {
+      "expected": 1500,
+      "bang_source": "text=\"abc\u03bbxyz\"*1500; result=0; for ch text; if ch==\"\u03bb\"; result+=1; end; end",
+      "cpython_source": "text=\"abc\u03bbxyz\"*1500\nresult=0\nfor ch in text:\n    if ch==\"\u03bb\": result+=1",
+      "bang_sha256": "1f7f19e36a38318f9afda64c46169c6a8b63a691774a25e155573d2bec60337d",
+      "execution": {
+        "native": {
+          "median_ns": 220716,
+          "mad_ns": 5310,
+          "samples_ns": [
+            255161,
+            216588,
+            292120,
+            216207,
+            344239,
+            220716,
+            261723,
+            215246,
+            259800,
+            215406,
+            228250,
+            217440,
+            219063,
+            215947,
+            223321
+          ]
+        },
+        "reference": {
+          "median_ns": 78580149,
+          "mad_ns": 6710986,
+          "samples_ns": [
+            87323352,
+            75048795,
+            74491064,
+            88415580,
+            89369076,
+            82889668,
+            74572735,
+            68150497,
+            78580149,
+            87341698,
+            85215070,
+            71536017,
+            82821682,
+            69768747,
+            71869163
+          ]
+        },
+        "previous_native": {
+          "median_ns": 198855,
+          "mad_ns": 4629,
+          "samples_ns": [
+            198855,
+            197091,
+            201189,
+            359898,
+            254700,
+            198834,
+            194226,
+            198053,
+            197732,
+            241706,
+            405744,
+            194847,
+            243258,
+            243879,
+            194016
+          ]
+        },
+        "cpython": {
+          "median_ns": 441211,
+          "mad_ns": 56217,
+          "samples_ns": [
+            374656,
+            375598,
+            448645,
+            679700,
+            601955,
+            412707,
+            453094,
+            364857,
+            497428,
+            570415,
+            411014,
+            492027,
+            372723,
+            441211,
+            426644
+          ]
+        }
+      },
+      "bytecode_load": {
+        "median_ns": 496927,
+        "mad_ns": 86925,
+        "samples_ns": [
+          717512,
+          521743,
+          531321,
+          410694,
+          652870,
+          589641,
+          496927,
+          418569,
+          594300,
+          406075,
+          420142,
+          496505,
+          633914,
+          378062,
+          410002
+        ]
+      },
+      "vm_counters": {
+        "instructions": 37548,
+        "region_entries": 2,
+        "region_steps": 37475,
+        "region_guard_exits": 1,
+        "collections": 0,
+        "live_objects": 63,
+        "peak_objects": 63,
+        "load_ns": 410002,
+        "run_ns": 223321
+      },
+      "reference_speedup": {
+        "paired_median": 328.991983995585,
+        "bootstrap_95": [
+          302.4640069284065,
+          375.5489769658747
+        ],
+        "ratio_of_medians": 356.0237998151471
+      },
+      "previous_native_speedup": {
+        "paired_median": 0.9008590224541946,
+        "bootstrap_95": [
+          0.7610931485758275,
+          1.1104476794346831
+        ],
+        "ratio_of_medians": 0.9009541673462731
+      },
+      "cpython_speedup": {
+        "paired_median": 1.8007185104052574,
+        "bootstrap_95": [
+          1.7311967232532104,
+          1.914657428791378
+        ],
+        "ratio_of_medians": 1.9989987132786025
+      }
+    },
+    "counts": {
+      "expected": 95,
+      "bang_source": "items=range{12000}%127; counts_by_key=counts{items}; result=counts_by_key[42]",
+      "cpython_source": "items=[i%127 for i in range(12000)]\ncounts_by_key={}\nfor item in items: counts_by_key[item]=counts_by_key.get(item,0)+1\nresult=counts_by_key[42]",
+      "bang_sha256": "47dbf8fa5b4348e0b17c3edef4b499d21c963ff92e407486a957d04b820aa563",
+      "execution": {
+        "native": {
+          "median_ns": 632953,
+          "mad_ns": 49283,
+          "samples_ns": [
+            812060,
+            654934,
+            592767,
+            624858,
+            695631,
+            752518,
+            687576,
+            964898,
+            706391,
+            612054,
+            576867,
+            583670,
+            614828,
+            614498,
+            632953
+          ]
+        },
+        "reference": {
+          "median_ns": 9502164,
+          "mad_ns": 636520,
+          "samples_ns": [
+            9502164,
+            10608809,
+            9375595,
+            8572963,
+            9288962,
+            9928669,
+            10172177,
+            9899422,
+            8346817,
+            13367466,
+            14736066,
+            7644534,
+            8865644,
+            9670692,
+            8921259
+          ]
+        },
+        "previous_native": {
+          "median_ns": 639044,
+          "mad_ns": 44954,
+          "samples_ns": [
+            1476442,
+            777605,
+            832098,
+            648872,
+            724806,
+            1699762,
+            594090,
+            634085,
+            633103,
+            630628,
+            581877,
+            631309,
+            654854,
+            639044,
+            582067
+          ]
+        },
+        "cpython": {
+          "median_ns": 1369741,
+          "mad_ns": 127380,
+          "samples_ns": [
+            1250637,
+            1435555,
+            1314987,
+            1497121,
+            1238384,
+            2476767,
+            1829838,
+            1369741,
+            1268761,
+            1451144,
+            1229156,
+            1354231,
+            1217925,
+            1544931,
+            1797727
+          ]
+        }
+      },
+      "bytecode_load": {
+        "median_ns": 408469,
+        "mad_ns": 38501,
+        "samples_ns": [
+          379294,
+          369968,
+          688537,
+          359988,
+          533646,
+          419770,
+          383202,
+          426684,
+          357032,
+          366691,
+          408469,
+          409351,
+          412026,
+          360719,
+          473663
+        ]
+      },
+      "vm_counters": {
+        "instructions": 16,
+        "region_entries": 0,
+        "region_steps": 0,
+        "region_guard_exits": 0,
+        "collections": 0,
+        "live_objects": 52,
+        "peak_objects": 52,
+        "load_ns": 473663,
+        "run_ns": 632953
+      },
+      "reference_speedup": {
+        "paired_median": 14.094662636878251,
+        "bootstrap_95": [
+          13.097356382887591,
+          15.81666152130601
+        ],
+        "ratio_of_medians": 15.012432202706995
+      },
+      "previous_native_speedup": {
+        "paired_median": 1.039944800471279,
+        "bootstrap_95": [
+          0.919605405140666,
+          1.0816197508866312
+        ],
+        "ratio_of_medians": 1.0096231473742916
+      },
+      "cpython_speedup": {
+        "paired_median": 2.2183876632808506,
+        "bootstrap_95": [
+          1.7961171645731613,
+          2.395937957103854
+        ],
+        "ratio_of_medians": 2.1640485154505944
+      }
+    },
+    "sieve": {
+      "expected": 168,
+      "bang_source": "limit=1000; marked=range{limit}*0; result=0; for p limit; if p<2 || marked[p]; continue; end; result+=1; i=p*p; while i<limit; marked[i]=1; i+=p; end; end",
+      "cpython_source": "limit=1000\nmarked=[0]*limit\nresult=0\nfor p in range(limit):\n    if p<2 or marked[p]: continue\n    result+=1\n    i=p*p\n    while i<limit:\n        marked[i]=1\n        i+=p",
+      "bang_sha256": "34fff68b3d16a1d787a78419890b4dcfdd14827de51e22bf69c0cd25e100f1fb",
+      "execution": {
+        "native": {
+          "median_ns": 117642,
+          "mad_ns": 3717,
+          "samples_ns": [
+            127140,
+            124745,
+            127881,
+            116730,
+            116960,
+            113925,
+            113744,
+            117542,
+            117642,
+            114866,
+            113904,
+            179589,
+            120437,
+            119295,
+            138561
+          ]
+        },
+        "reference": {
+          "median_ns": 53445586,
+          "mad_ns": 5036715,
+          "samples_ns": [
+            47939306,
+            51056590,
+            45321713,
+            46152520,
+            48408871,
+            49118537,
+            64525712,
+            53813634,
+            53374922,
+            65040452,
+            54061095,
+            60489610,
+            56906003,
+            53445586,
+            60540449
+          ]
+        },
+        "previous_native": {
+          "median_ns": 109867,
+          "mad_ns": 4529,
+          "samples_ns": [
+            106902,
+            108284,
+            108014,
+            109867,
+            130085,
+            108364,
+            101641,
+            114977,
+            105338,
+            102342,
+            114065,
+            117512,
+            132269,
+            113454,
+            253367
+          ]
+        },
+        "cpython": {
+          "median_ns": 225455,
+          "mad_ns": 22272,
+          "samples_ns": [
+            204565,
+            225455,
+            199255,
+            197452,
+            231146,
+            203183,
+            364106,
+            234883,
+            208873,
+            256754,
+            202140,
+            241415,
+            201970,
+            273184,
+            232639
+          ]
+        }
+      },
+      "bytecode_load": {
+        "median_ns": 494732,
+        "mad_ns": 35317,
+        "samples_ns": [
+          499962,
+          428548,
+          494732,
+          508548,
+          516033,
+          428447,
+          655225,
+          432534,
+          466939,
+          415102,
+          460227,
+          442644,
+          530049,
+          525951,
+          548393
+        ]
+      },
+      "vm_counters": {
+        "instructions": 15760,
+        "region_entries": 3,
+        "region_steps": 15685,
+        "region_guard_exits": 0,
+        "collections": 0,
+        "live_objects": 60,
+        "peak_objects": 60,
+        "load_ns": 548393,
+        "run_ns": 138561
+      },
+      "reference_speedup": {
+        "paired_median": 436.92271995727515,
+        "bootstrap_95": [
+          409.28766684035435,
+          472.49601866536034
+        ],
+        "ratio_of_medians": 454.3070162016967
+      },
+      "previous_native_speedup": {
+        "paired_median": 0.9412062023472971,
+        "bootstrap_95": [
+          0.890968606898473,
+          0.9781780129655783
+        ],
+        "ratio_of_medians": 0.9339096581152989
+      },
+      "cpython_speedup": {
+        "paired_median": 1.7754968463643936,
+        "bootstrap_95": [
+          1.6789644993901602,
+          1.9982899729458405
+        ],
+        "ratio_of_medians": 1.916449907346016
+      }
+    },
+    "callbacks": {
+      "expected": 6747000,
+      "bang_source": "items=range{3000}; mapped=map{items,transform=fn {x} return x*3+1}; kept=filter{mapped,predicate=fn {x} return x%2}; result=reduce{kept,combine=fn {a,b} return a+b,initial=0}",
+      "cpython_source": "from functools import reduce\nitems=list(range(3000))\nmapped=list(map(lambda x:x*3+1,items))\nkept=list(filter(lambda x:x%2,mapped))\nresult=reduce(lambda a,b:a+b,kept,0)",
+      "bang_sha256": "01523df71c55606c85316e3db7858c6a7af4b19a7624a90a7ef977a1f28b0b3e",
+      "execution": {
+        "native": {
+          "median_ns": 332697,
+          "mad_ns": 16672,
+          "samples_ns": [
+            322467,
+            459065,
+            318950,
+            367842,
+            479914,
+            370878,
+            324010,
+            320825,
+            337716,
+            387310,
+            314794,
+            431613,
+            332697,
+            325262,
+            316025
+          ]
+        },
+        "reference": {
+          "median_ns": 76827965,
+          "mad_ns": 2764858,
+          "samples_ns": [
+            72883445,
+            77615168,
+            74063107,
+            104031378,
+            82649011,
+            78231340,
+            77211848,
+            73377876,
+            75087206,
+            80965567,
+            76827965,
+            73160958,
+            80804166,
+            76740952,
+            75170193
+          ]
+        },
+        "previous_native": {
+          "median_ns": 303882,
+          "mad_ns": 19947,
+          "samples_ns": [
+            298132,
+            427626,
+            296208,
+            430281,
+            296458,
+            338658,
+            283935,
+            303882,
+            292281,
+            432985,
+            294224,
+            358686,
+            368023,
+            301248,
+            325322
+          ]
+        },
+        "cpython": {
+          "median_ns": 517245,
+          "mad_ns": 46168,
+          "samples_ns": [
+            524478,
+            496846,
+            623615,
+            449908,
+            517595,
+            513588,
+            463122,
+            634085,
+            848418,
+            503929,
+            643502,
+            804154,
+            471077,
+            505843,
+            517245
+          ]
+        }
+      },
+      "bytecode_load": {
+        "median_ns": 463904,
+        "mad_ns": 64001,
+        "samples_ns": [
+          442965,
+          397809,
+          532834,
+          949993,
+          535439,
+          429740,
+          911718,
+          415562,
+          657890,
+          499010,
+          399903,
+          423959,
+          463904,
+          489663,
+          386368
+        ]
+      },
+      "vm_counters": {
+        "instructions": 18022,
+        "region_entries": 7500,
+        "region_steps": 18000,
+        "region_guard_exits": 0,
+        "collections": 0,
+        "live_objects": 71,
+        "peak_objects": 71,
+        "load_ns": 386368,
+        "run_ns": 316025
+      },
+      "reference_speedup": {
+        "paired_median": 228.71620353775424,
+        "bootstrap_95": [
+          209.04589863416902,
+          238.30081787599147
+        ],
+        "ratio_of_medians": 230.9247303101621
+      },
+      "previous_native_speedup": {
+        "paired_median": 0.9286972879761718,
+        "bootstrap_95": [
+          0.8763155458164872,
+          1.029418558658334
+        ],
+        "ratio_of_medians": 0.9133896608625867
+      },
+      "cpython_speedup": {
+        "paired_median": 1.5551862805984098,
+        "bootstrap_95": [
+          1.3010998941416436,
+          1.9552124157391442
+        ],
+        "ratio_of_medians": 1.5547029278893407
+      }
+    },
+    "ragged_rows": {
+      "expected": 102000,
+      "bang_source": "grid=[[2,-1,0],[7],[],[9,-3,5,1]]; result=0; for i 600; for row grid; for x row; result+=x*x; end; end; end",
+      "cpython_source": "grid=[[2,-1,0],[7],[],[9,-3,5,1]]\nresult=0\nfor i in range(600):\n    for row in grid:\n        for x in row: result+=x*x",
+      "bang_sha256": "e2c3da03eea4a4129e792fb461b2161f2e8a3820150008eaa158f95fc3885bcb",
+      "execution": {
+        "native": {
+          "median_ns": 717552,
+          "mad_ns": 62848,
+          "samples_ns": [
+            780400,
+            732671,
+            718273,
+            668178,
+            623825,
+            630197,
+            862826,
+            687505,
+            780911,
+            786992,
+            660194,
+            623685,
+            717552,
+            817620,
+            715468
+          ]
+        },
+        "reference": {
+          "median_ns": 58825019,
+          "mad_ns": 4713733,
+          "samples_ns": [
+            54111286,
+            56126517,
+            57403081,
+            55455795,
+            55508503,
+            54442781,
+            67485927,
+            65940986,
+            58825019,
+            65082137,
+            65796012,
+            56954105,
+            83769928,
+            64214354,
+            63619122
+          ]
+        },
+        "previous_native": {
+          "median_ns": 477139,
+          "mad_ns": 47650,
+          "samples_ns": [
+            477139,
+            556288,
+            429489,
+            483741,
+            427465,
+            471558,
+            456290,
+            465857,
+            467150,
+            418779,
+            479103,
+            571958,
+            614879,
+            758219,
+            754661
+          ]
+        },
+        "cpython": {
+          "median_ns": 496154,
+          "mad_ns": 40115,
+          "samples_ns": [
+            565856,
+            434959,
+            577338,
+            505872,
+            432224,
+            701833,
+            548984,
+            488750,
+            456039,
+            497658,
+            496154,
+            430541,
+            495985,
+            467991,
+            531722
+          ]
+        }
+      },
+      "bytecode_load": {
+        "median_ns": 432583,
+        "mad_ns": 46931,
+        "samples_ns": [
+          370418,
+          385686,
+          372071,
+          405474,
+          432583,
+          717923,
+          482850,
+          437975,
+          408319,
+          479514,
+          365268,
+          473792,
+          401336,
+          688688,
+          1944292
+        ]
+      },
+      "vm_counters": {
+        "instructions": 48026,
+        "region_entries": 2400,
+        "region_steps": 23400,
+        "region_guard_exits": 0,
+        "collections": 0,
+        "live_objects": 60,
+        "peak_objects": 60,
+        "load_ns": 1944292,
+        "run_ns": 715468
+      },
+      "reference_speedup": {
+        "paired_median": 82.99554160717653,
+        "bootstrap_95": [
+          78.21499004434266,
+          91.31870255016555
+        ],
+        "ratio_of_medians": 81.98014778023057
+      },
+      "previous_native_speedup": {
+        "paired_median": 0.7239702594218905,
+        "bootstrap_95": [
+          0.6114031266017427,
+          0.856912112292907
+        ],
+        "ratio_of_medians": 0.6649538988115147
+      },
+      "cpython_speedup": {
+        "paired_median": 0.6928609786398429,
+        "bootstrap_95": [
+          0.6362626995477652,
+          0.7431806873263375
+        ],
+        "ratio_of_medians": 0.6914537204272304
+      }
+    },
+    "edit_apply_undo": {
+      "expected": 0,
+      "bang_source": "data Point [x]; p=Point{0}; for i 50; e=edit p; p.x+=1; end; r=apply{e}; assert{r.ok}; u=undo{r.receipt}; assert{u.ok}; end; result=p.x",
+      "cpython_source": null,
+      "bang_sha256": "1a03bb46da84f482db134a7e391f36b6c35b2d40b98cae54f3a0adc2574a7dc1",
+      "execution": {
+        "native": {
+          "median_ns": 1700644,
+          "mad_ns": 61305,
+          "samples_ns": [
+            1615834,
+            1758503,
+            1603421,
+            1702298,
+            1556792,
+            1700644,
+            1715632,
+            1636764,
+            1819949,
+            1699893,
+            2098443,
+            1697528,
+            1761949,
+            1699011,
+            2776370
+          ]
+        },
+        "reference": {
+          "median_ns": 22949945,
+          "mad_ns": 1165466,
+          "samples_ns": [
+            20168707,
+            22419966,
+            23646066,
+            22949945,
+            24115411,
+            23932486,
+            26397540,
+            21521615,
+            22043587,
+            22463509,
+            24648306,
+            21584614,
+            25025765,
+            22423052,
+            27059443
+          ]
+        },
+        "previous_native": {
+          "median_ns": 1805431,
+          "mad_ns": 143551,
+          "samples_ns": [
+            1913835,
+            1995339,
+            1805431,
+            1612507,
+            1593191,
+            1803838,
+            1745127,
+            1482923,
+            1832472,
+            1828075,
+            1948982,
+            1618189,
+            1845867,
+            1603421,
+            2237775
+          ]
+        }
+      },
+      "bytecode_load": {
+        "median_ns": 395685,
+        "mad_ns": 25999,
+        "samples_ns": [
+          370137,
+          369686,
+          388541,
+          631089,
+          465247,
+          381879,
+          369245,
+          361481,
+          395685,
+          407538,
+          423758,
+          396066,
+          399323,
+          361371,
+          964848
+        ]
+      },
+      "vm_counters": {
+        "instructions": 1667,
+        "region_entries": 0,
+        "region_steps": 0,
+        "region_guard_exits": 0,
+        "collections": 0,
+        "live_objects": 765,
+        "peak_objects": 765,
+        "load_ns": 964848,
+        "run_ns": 2776370
+      },
+      "reference_speedup": {
+        "paired_median": 13.19770854926778,
+        "bootstrap_95": [
+          12.481917696991152,
+          14.203455945660176
+        ],
+        "ratio_of_medians": 13.49485547827764
+      },
+      "previous_native_speedup": {
+        "paired_median": 1.0171919152825315,
+        "bootstrap_95": [
+          0.9437378569061649,
+          1.07540592260807
+        ],
+        "ratio_of_medians": 1.061616070147544
+      }
+    }
+  },
+  "previous_native_sha256": "0436a4ed3e8a2340c9b7e4955f98e25fb6a40a0d7428c680b1c727d05b1e5a65"
+}

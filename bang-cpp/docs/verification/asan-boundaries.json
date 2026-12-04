@@ -1,0 +1,9 @@
+{
+  "cases": {
+    "loader": 10,
+    "atomic commit": 5,
+    "native boundaries": 28,
+    "fast paths": 28
+  },
+  "failures": []
+}

@@ -1,0 +1,15 @@
+{
+  "seed": 628346,
+  "cases_per_mode": {
+    "mixed modular expression": 240,
+    "loop guards": 144,
+    "callback handoff": 60
+  },
+  "modes": [
+    "default",
+    "--no-regions"
+  ],
+  "native_sha256": "0436a4ed3e8a2340c9b7e4955f98e25fb6a40a0d7428c680b1c727d05b1e5a65",
+  "comparisons": 888,
+  "failures": 0
+}

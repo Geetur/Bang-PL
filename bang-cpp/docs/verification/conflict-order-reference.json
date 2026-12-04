@@ -1,0 +1,55 @@
+{
+  "source": "a=[0,0,0]; x=edit a; a[0]=1; a[1]=2; a[2]=3; end; y=edit a; a[0]=4; a[1]=5; a[2]=6; end; rows=conflicts{x,y}; for r rows; print{r.kind,r.key}; end",
+  "runs": [
+    {
+      "hashseed": 0,
+      "rows": [
+        "write_write [0]",
+        "write_write [1]",
+        "write_write [2]"
+      ]
+    },
+    {
+      "hashseed": 1,
+      "rows": [
+        "write_write [0]",
+        "write_write [1]",
+        "write_write [2]"
+      ]
+    },
+    {
+      "hashseed": 7,
+      "rows": [
+        "write_write [1]",
+        "write_write [2]",
+        "write_write [0]"
+      ]
+    },
+    {
+      "hashseed": 13,
+      "rows": [
+        "write_write [1]",
+        "write_write [2]",
+        "write_write [0]"
+      ]
+    },
+    {
+      "hashseed": 21,
+      "rows": [
+        "write_write [0]",
+        "write_write [1]",
+        "write_write [2]"
+      ]
+    },
+    {
+      "hashseed": 58,
+      "rows": [
+        "write_write [1]",
+        "write_write [2]",
+        "write_write [0]"
+      ]
+    }
+  ],
+  "unique_orders": 2,
+  "same_row_multiset": true
+}

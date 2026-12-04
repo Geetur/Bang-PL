@@ -1,0 +1,12 @@
+{
+  "cases": {
+    "semantic": 309,
+    "parser": 111,
+    "lexical diagnostics": 19,
+    "examples": 16,
+    "I/O and tracing": 10,
+    "loader": 10,
+    "native boundaries": 30
+  },
+  "failures": []
+}

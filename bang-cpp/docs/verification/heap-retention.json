@@ -1,0 +1,38 @@
+[
+  {
+    "transactions": 50,
+    "instructions": 1669,
+    "region_entries": 0,
+    "region_steps": 0,
+    "region_guard_exits": 0,
+    "collections": 0,
+    "live_objects": 767,
+    "peak_objects": 767,
+    "load_ns": 2458236,
+    "run_ns": 3408641
+  },
+  {
+    "transactions": 500,
+    "instructions": 16519,
+    "region_entries": 0,
+    "region_steps": 0,
+    "region_guard_exits": 0,
+    "collections": 1,
+    "live_objects": 3042,
+    "peak_objects": 4097,
+    "load_ns": 1519302,
+    "run_ns": 53642528
+  },
+  {
+    "transactions": 5000,
+    "instructions": 165019,
+    "region_entries": 0,
+    "region_steps": 0,
+    "region_guard_exits": 0,
+    "collections": 17,
+    "live_objects": 489,
+    "peak_objects": 4173,
+    "load_ns": 2748318,
+    "run_ns": 455906391
+  }
+]
