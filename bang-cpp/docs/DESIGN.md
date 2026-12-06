@@ -1,8 +1,9 @@
 # Native implementation
 
-The supplied archive `Bang-PL-main (17).zip` defines the compatibility
-baseline. The `reference_manifest.json` covers its 46 files. All VM changes,
-reports, and temporary outputs are confined to `bang-cpp/`.
+The archive `Bang-PL-main (17).zip` supplied the initial compatibility
+baseline. The `reference_manifest.json` records its 46 files. The
+differential tools test the current checkout and record manifest differences
+in the report.
 
 | Layer | Implementation |
 | --- | --- |

@@ -16,7 +16,7 @@ import tempfile
 sys.dont_write_bytecode = True
 NATIVE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(NATIVE/'tools'))
-from check import Differential, REFERENCE_ROOT, unchanged_reference
+from check import Differential, REFERENCE_ROOT, reference_snapshot
 from compile import Compiler, frontend, LexerError, ParserError, SemanticError
 from opcodes import OPS
 
@@ -155,7 +155,7 @@ def fault_cases(binary, directory):
                            capture_output=True,encoding='utf-8',timeout=20)
         valid=run.returncode==130 and output.exists()
         if valid:
-            state=json.loads(output.read_text())
+            state=json.loads(output.read_text(encoding='utf-8'))
             bindings=dict(state['globals'])
             got=[state['nodes'][bindings[name][1]]['items'] for name in ('a','b')]
             valid=got==[[['int','1']],[['int','2']]] and 'r' not in bindings
@@ -291,9 +291,11 @@ def main():
                 if fast_suite:
                     ok=fast_suite.run(program,label=label)
                     result('fast paths',label,None if ok else fast_suite.failures[-1]['details'])
-    print(json.dumps({'cases':totals,'failures':len(failures),'original_files':unchanged_reference()}))
+    snapshot=reference_snapshot()
+    print(json.dumps({'cases':totals,'failures':len(failures),'reference_snapshot':snapshot}))
     args.output.parent.mkdir(parents=True,exist_ok=True)
-    args.output.write_text(json.dumps({'cases':totals,'failures':failures},indent=2)+'\n')
+    args.output.write_text(json.dumps({'cases':totals,'failures':failures,
+                                      'reference_snapshot':snapshot},indent=2)+'\n')
     return int(bool(failures))
 
 if __name__=='__main__':

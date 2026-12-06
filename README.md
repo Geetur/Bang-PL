@@ -39,7 +39,7 @@ The interpreter is also part of the project. Parsing, checking, and execution li
 
 ## Key Language Features
 
-* **Array-centric operators:** concatenate with `+`, remove matching elements with `-`, and perform element-wise `*`, `/`, and `//`, including singleton broadcasting. `[1,2] * 2` repeats each element and produces `[1,1,2,2]`.
+* **Array-centric operators:** concatenate arrays with `+`, remove matching elements with `-`, and apply numeric scalars to each element. `[1,2] * 2` produces `[2,4]`.
 * **First-class edits:** `change = edit target ... end` stages an isolated change. Runtime failures become immutable error values on the edit. Preview valid edits, merge compatible changes, compose successors, apply atomically, and undo with a receipt that checks for intervening changes.
 * **Indexing, slicing, and destructuring:** `grid[row,column]` or `grid[row][column]`, `values[1:5]`, `values[::-1]`, `[a,b] = pair`, and `for [name,score] results`.
 * **Readable multiline expressions:** calls, arrays, indexes, and grouped expressions continue across newlines inside balanced delimiters. Trailing commas are accepted.
@@ -471,7 +471,7 @@ The VM accepts the same `--no-fs` and `--max-call-depth N` options as the `bang`
 
 On the recorded benchmark workloads, the optimized VM beat CPython on 9 of 10 CPU workloads. See [bang-cpp/README.md](bang-cpp/README.md) for CMake builds and verification commands, [bang-cpp/docs/DESIGN.md](bang-cpp/docs/DESIGN.md) for execution tiers and fallback contracts, and [bang-cpp/docs/verification/PERFORMANCE.md](bang-cpp/docs/verification/PERFORMANCE.md) for the measurements.
 
-The VM is not part of `python -m pytest`. Run its compatibility checks separately with `bang-cpp/ci/check.sh` (`bang-cpp/ci/check.ps1` on Windows) and its sanitizer checks with `bang-cpp/ci/sanitize.sh`.
+Run the VM's compatibility checks with `bang-cpp/ci/check.sh` (`bang-cpp/ci/check.ps1` on Windows). The differential suite compares output, diagnostics with source spans, and visible state across the two engines. It reuses the existing evaluator and regression cases, including generated edit scenarios. Run sanitizer checks with `bang-cpp/ci/sanitize.sh`.
 
 ## Running the Test-Suite
 

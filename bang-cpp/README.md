@@ -69,6 +69,9 @@ The register instructions are produced in memory after verification.
 `ci/check.sh` (`ci/check.ps1` on Windows) runs the generated-file check, build,
 and compatibility suites. `ci/sanitize.sh` repeats them under AddressSanitizer
 and UndefinedBehaviorSanitizer, including forced garbage collection.
+The suites compare against the Python engine in the current checkout.
+Reports include the original reference archive hash and any differing files
+from its manifest.
 
 The results in `docs/verification/` describe the tested source snapshot,
 workloads, and platform. The native engine is experimental pending wider

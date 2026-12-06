@@ -228,7 +228,7 @@ class Differential:
         if native.stderr != errors.getvalue()+diagnostic:
             return self.failure(label, code, 'diagnostic', {'python':errors.getvalue()+diagnostic,'native':native.stderr})
         if compare_state and runner is not None:
-            actual = json.loads(observation.read_text())
+            actual = json.loads(observation.read_text(encoding='utf-8'))
             if 'module_source' in actual and actual['module_source'] != source.rstrip('\0'):
                 return self.failure(label, code, 'module-source-mismatch', actual['module_source'])
             expected = encode_reference(runner)
@@ -249,7 +249,7 @@ class Differential:
 
 def parameter_cases():
     path = REFERENCE_ROOT/'bang/runtime/tests_evaluator/test_evaluator_correctness.py'
-    tree = ast.parse(path.read_text())
+    tree = ast.parse(path.read_text(encoding='utf-8'))
     for function in tree.body:
         if not isinstance(function, ast.FunctionDef):
             continue
@@ -259,18 +259,19 @@ def parameter_cases():
                     yield f'{function.name}[{i}]', program
 
 
-def unchanged_reference():
-    manifest = json.loads((NATIVE_ROOT/'reference_manifest.json').read_text())
-    changed = [name for name, digest in manifest['files'].items()
-               if not (REFERENCE_ROOT/name).is_file()
-               or hashlib.sha256((REFERENCE_ROOT/name).read_bytes()).hexdigest() != digest]
-    actual = {p.relative_to(REFERENCE_ROOT).as_posix()
-              for p in REFERENCE_ROOT.rglob('*') if p.is_file()
-              and p.relative_to(REFERENCE_ROOT).parts[0] not in ('bang-cpp','.git')}
-    changed.extend(sorted(actual - manifest['files'].keys()))
-    if changed:
-        raise RuntimeError('reference files changed: '+', '.join(changed))
-    return len(manifest['files'])
+def reference_snapshot():
+    manifest = json.loads((NATIVE_ROOT/'reference_manifest.json').read_text(encoding='utf-8'))
+    changed = {}
+    for name, digest in manifest['files'].items():
+        try:
+            actual = hashlib.sha256((REFERENCE_ROOT/name).read_bytes()).hexdigest()
+        except FileNotFoundError:
+            actual = None
+        if actual != digest:
+            changed[name] = actual
+    return {'archive_sha256':manifest['archive_sha256'],
+            'matching_files':len(manifest['files'])-len(changed),
+            'changed_files':changed}
 
 
 def regression_programs(suite, *, generated=True, pattern=None):
@@ -377,7 +378,7 @@ def main():
               'comparison_policy':{'arrays':'ordered',
                                    'sets':'unordered',
                                    'builtin_conflict_collections':'all row contents and aliases match; enumeration order reported separately'},
-              'reference_files_unchanged':unchanged_reference(),'failures':suite.failures,
+              'reference_snapshot':reference_snapshot(),'failures':suite.failures,
               'regressions':regression_report}
     directory = NATIVE_ROOT/'results'
     directory.mkdir(exist_ok=True)

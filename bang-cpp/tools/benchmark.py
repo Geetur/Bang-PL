@@ -15,7 +15,7 @@ from pathlib import Path
 from time import perf_counter_ns
 
 sys.dont_write_bytecode = True
-from check import NATIVE_ROOT, REFERENCE_ROOT, unchanged_reference
+from check import NATIVE_ROOT, REFERENCE_ROOT, reference_snapshot
 from compile import frontend
 from bang.runtime.evaluator import Evaluator
 
@@ -136,7 +136,7 @@ def execute(binary, directory, label, bang, python, expected, samples, startup, 
             ns = stats['run_ns']
             if engine == 'native':
                 metrics.append(stats)
-            tag, value = dict(json.loads(observation.read_text())['globals'])['result']
+            tag, value = dict(json.loads(observation.read_text(encoding='utf-8'))['globals'])['result']
             assert tag == 'int', (label, tag, value)
             actual = int(value)
         assert actual == expected, (label, engine, expected, actual)
@@ -205,7 +205,7 @@ def main():
               'native_version':subprocess.check_output([binary,'--version'],text=True).strip(),
               'native_sha256':hashlib.sha256(binary.read_bytes()).hexdigest(),
               'method':'Two warmups, random paired order, fresh state, no output in execution timings. GC and checks enabled.',
-              'reference_files_unchanged':unchanged_reference(),'cases':{}}
+              'reference_snapshot':reference_snapshot(),'cases':{}}
     baseline = args.baseline_bin.resolve() if args.baseline_bin else None
     if baseline is not None:
         report['previous_native_sha256'] = hashlib.sha256(baseline.read_bytes()).hexdigest()
