@@ -45,6 +45,8 @@ The VM uses register instructions for eligible loops and small calls.
 `--no-regions` disables this tier for comparison. `--stats` reports timing,
 garbage collection, and register-tier execution counters on stderr.
 `docs/DESIGN.md` describes the execution and fallback contracts.
+Eligible straight-line functions use call-local register slots for private
+assignments. A fallback restores the completed assignments in the VM frame.
 
 ## Bytecode and verification
 

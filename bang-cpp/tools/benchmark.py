@@ -76,6 +76,20 @@ CASES = {
         'kept=list(filter(lambda x:x%2,mapped))\nresult=reduce(lambda a,b:a+b,kept,0)',
         sum(x*3+1 for x in range(3000) if (x*3+1)%2),
     ),
+    'local_calls': (
+        'fn adjust {x,y}; doubled=x*2; offset=y+3; total=doubled+offset; return total; end; '
+        'result=0; for i 12000; result=adjust{i,2}; end',
+        'def adjust(x,y):\n    doubled=x*2\n    offset=y+3\n    total=doubled+offset\n    return total\n'
+        'result=0\nfor i in range(12000): result=adjust(i,2)',
+        24003,
+    ),
+    'local_callbacks': (
+        'fn adjust {x}; doubled=x*2; shifted=doubled+3; return shifted; end; '
+        'items=range{10000}; values=map{items,adjust}; result=sum{values}',
+        'def adjust(x):\n    doubled=x*2\n    shifted=doubled+3\n    return shifted\n'
+        'items=list(range(10000))\nvalues=list(map(adjust,items))\nresult=sum(values)',
+        100020000,
+    ),
     'ragged_rows': (
         'grid=[[2,-1,0],[7],[],[9,-3,5,1]]; result=0; for i 600; '
         'for row grid; for x row; result+=x*x; end; end; end',

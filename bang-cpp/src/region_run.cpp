@@ -3,8 +3,30 @@
 
 namespace bang {
 namespace {
-// Each invocation owns its registers. Binding storage has a fixed size, and
-// no supported instruction can introduce, remove or shadow a bound name.
+// Only the first store can introduce a private binding. A sentinel keeps
+// names whose stores have yet to execute out of a materialized frame.
+struct LeafLocals {
+    std::optional<std::array<Value, Region::temporaries>> values;
+    std::array<uint32_t, Region::temporaries> names;
+    size_t count = 0;
+
+    Value* reserve(uint32_t name) {
+        if (count == names.size()) return nullptr;
+        if (!values) values.emplace();
+        names[count] = name;
+        (*values)[count] = Value::special(Tag::Unbound);
+        return &(*values)[count++];
+    }
+    void materialize(Env& env) const {
+        for (size_t i = 0; i < count; ++i) {
+            auto value = (*values)[i];
+            if (value.tag != Tag::Unbound) env.put(int(names[i]), value);
+        }
+    }
+};
+
+// Bound cells remain valid throughout a region. A leaf's private names use
+// call-local storage, while captured writes still target the original cells.
 struct Registers {
     std::array<Value, Region::temporaries> temporary;
     std::array<Value*, Region::capacity> cell;
@@ -12,7 +34,8 @@ struct Registers {
     uint32_t induction_name = 0;
 
     bool bind(VM& vm, const Region& region, std::span<Env* const> scopes,
-              std::span<Value> parameters, bool inside_function) {
+              std::span<Value> parameters, bool inside_function, LeafLocals* locals = nullptr,
+              bool allow_capture_writes = true) {
         for (unsigned i = 0; i < region.temp_count; ++i) cell[i] = &temporary[i];
         size_t next = Region::temporaries;
         for (const auto& input : region.inputs) {
@@ -24,11 +47,12 @@ struct Registers {
                     auto* env = scopes[s];
                     if (!env->present[input.id]) continue;
                     if (input.written && s == 0 && inside_function) break;
-                    if (input.written && env->tracking) return false;
+                    if (input.written && (env->tracking || !allow_capture_writes)) return false;
                     address = &env->slots[input.id];
                     break;
                 }
-                if (!address) {
+                if (!address && locals && input.initializes) address = locals->reserve(input.id);
+                else if (!address) {
                     // ITER_NEXT binds only when it yields an element. Short or
                     // empty iterables must preserve absence and insertion order.
                     if (!region.empty_loop_pc || region.code.front().op != RegionOp::Iterate ||
@@ -38,6 +62,7 @@ struct Registers {
                     address = &pending_induction->slots[input.id];
                 } else if (address->tag == Tag::Unbound) return false;
             }
+            if (!address) return false;
             cell[next++] = address;
         }
         return true;
@@ -114,8 +139,8 @@ Outcome execute(VM& vm, const Region& region, Registers& regs, Iterator* iterato
             Value callee = *regs.cell[ins.left];
             if (callee.tag != Tag::Function) return finish(ins.resume, false, true);
             const auto& call = region.calls[ins.target];
-            // An eligible leaf cannot call out, introduce a binding, or enter
-            // edit staging. Bound addresses stay valid across its execution.
+            // A leaf only introduces private bindings. Bound caller cells
+            // stay valid across its execution.
             auto& caller = vm.frames[vm.depth-1];
             const auto& unit = vm.module.units[caller.unit];
             Span span = vm.module.spans[unit.spans[call.call_pc]];
@@ -226,8 +251,9 @@ void VM::run_callback_batch(BuiltinTask& task) {
     size_t arity = 1 + size_t(reduce) + size_t(indexed);
     if (!region.pure || unit.params.size() != arity) return;
     std::array<Value, 3> parameters;
+    LeafLocals locals;
     Registers regs;
-    if (!regs.bind(*this, region, fn->closure, parameters, true)) return;
+    if (!regs.bind(*this, region, fn->closure, parameters, true, &locals, false)) return;
     bool invert = filter && plain_truth(task.bound.get("invert"));
     for (; task.index < task.values.size(); ++task.index) {
         if ((task.index & 255) == 0) {
@@ -253,17 +279,20 @@ LeafStatus VM::call_leaf_region(Function* fn, std::span<const Value> args, Span 
     const auto& region = unit.regions[unit.leaf_region];
     std::array<Value, Region::temporaries> parameters;
     std::ranges::copy(args, parameters.begin());
+    LeafLocals locals;
     Registers regs;
-    if (!regs.bind(*this, region, fn->closure, parameters, true)) return LeafStatus::Unavailable;
+    if (!regs.bind(*this, region, fn->closure, parameters, true, &locals)) return LeafStatus::Unavailable;
     auto result = execute(*this, region, regs, nullptr);
     if (result.returned) {
         value = result.value;
         return LeafStatus::Returned;
     }
-    // A prior store may have changed a parameter or captured cell. Materialize
-    // the canonical call at the replay point, preserving those changes.
+    // The canonical frame resumes with the parameters and private bindings
+    // from completed stores. Captured cells already hold committed writes.
     push_function(fn, std::span(parameters).first(args.size()), {}, span);
-    frames[depth-1].ip = result.pc;
+    auto& frame = frames[depth-1];
+    locals.materialize(*frame.local);
+    frame.ip = result.pc;
     return LeafStatus::Materialized;
 }
 }

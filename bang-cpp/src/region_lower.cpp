@@ -24,7 +24,9 @@ class Lowering {
     uint32_t checkpoint;
     bool rejected = false;
 
-    Reg input(uint32_t id, bool constant, bool write = false) {
+    enum class Access { Read, Write, Store };
+    Reg input(uint32_t id, bool constant, Access access = Access::Read) {
+        const bool written = access != Access::Read;
         auto& inputs = region.inputs;
         size_t i = 0;
         while (i < inputs.size() && (inputs[i].id != id || inputs[i].constant != constant)) ++i;
@@ -33,8 +35,8 @@ class Lowering {
             int parameter = -1;
             for (size_t n = 0; !constant && n < unit.params.size(); ++n)
                 if (uint32_t(unit.params[n].first) == id) { parameter = int(n); break; }
-            inputs.push_back({id, constant, write, parameter});
-        } else if (write) inputs[i].written = true;
+            inputs.push_back({id, constant, written, region.leaf && access == Access::Store, parameter});
+        } else if (written) inputs[i].written = true;
         return Reg(Region::temporaries + i);
     }
     bool clean() const { return stack.empty() && place.kind == Place::None; }
@@ -69,7 +71,7 @@ class Lowering {
             break;
         case Op::PLACE_NAME:
             if (place.kind != Place::None) return false;
-            place = {Place::Binding, input(ins.arg, false, true), 0};
+            place = {Place::Binding, input(ins.arg, false, Access::Write), 0};
             break;
         case Op::PLACE_INDEX: {
             if (place.kind != Place::None || stack.size() != 3 || pc + 1 >= end ||
@@ -110,7 +112,7 @@ class Lowering {
             if (!stack.empty()) return false;
             if (ins.op == Op::STORE) {
                 if (place.kind != Place::None) return false;
-                store(input(ins.arg, false, true), value);
+                store(input(ins.arg, false, Access::Store), value);
             } else if (place.kind == Place::Binding) store(place.base, value);
             else if (place.kind == Place::Index) {
                 auto& write = emit(RegionOp::SetIndex);
@@ -130,7 +132,7 @@ class Lowering {
             action.left = stack.front();
             action.target = uint32_t(region.calls.size());
             region.calls.push_back({{stack.begin()+1, stack.end()}, pc, pc+1});
-            action.out = input(unit.code[++pc].arg, false, true);
+            action.out = input(unit.code[++pc].arg, false, Access::Write);
             stack.clear();
             break;
         }
@@ -157,7 +159,7 @@ class Lowering {
             auto& next = emit(RegionOp::Iterate);
             next.target = ins.arg;
             if (pc == begin) region.empty_loop_pc = ins.arg;
-            next.out = input(unit.code[++pc].arg, false, true);
+            next.out = input(unit.code[++pc].arg, false, Access::Write);
             break;
         }
         case Op::ENTER: case Op::LEAVE:
@@ -199,10 +201,12 @@ public:
             return index;
         };
         const size_t count = region.code.size();
+        bool straight_line = true;
         exit_to(end);
         for (size_t i = 0; i < count; ++i) {
             switch (region.code[i].op) {
             case RegionOp::Jump: case RegionOp::BranchTrue: case RegionOp::BranchFalse: case RegionOp::Iterate: {
+                straight_line = false;
                 uint32_t pc = region.code[i].target;
                 uint32_t dest = pc < begin || pc >= end ? exit_to(pc) : entry[pc-begin];
                 if (dest == unmapped) return {};
@@ -219,8 +223,13 @@ public:
             for (unsigned n = 0; n < 8 && region.code[ins.target].op == RegionOp::Jump; ++n)
                 ins.target = region.code[ins.target].target;
         }
+        // A branch could skip a store which appears before a load in bytecode.
+        if (!straight_line)
+            for (auto& input : region.inputs) input.initializes = false;
         region.pure = region.leaf &&
-            std::ranges::none_of(region.inputs, [](const auto& input) { return input.written; }) &&
+            std::ranges::none_of(region.inputs, [](const auto& input) {
+                return input.written && input.parameter < 0 && !input.initializes;
+            }) &&
             std::ranges::none_of(region.code, [](auto ins) { return ins.op == RegionOp::SetIndex; });
         return std::move(region);
     }

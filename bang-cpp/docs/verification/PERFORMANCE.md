@@ -52,3 +52,29 @@ Run the same timing comparison from the repository root.
 ```sh
 python -B bang-cpp/tools/benchmark.py --startup --samples 21 --baseline-bin path/to/previous/bang-vm
 ```
+
+## Functions with local variables
+
+A follow-up against the VM from the optimized archive added two workloads
+with ordinary assignments inside small functions. This run used a GCC/GMP
+release build on an AMD EPYC 9V74 and CPython 3.12.16. It used 21 paired
+execution samples per case, with two warmups and result checks.
+
+| Workload | Previous VM | Updated VM | CPython | Speed vs. previous VM |
+| --- | ---: | ---: | ---: | ---: |
+| 12,000 positional calls with three locals | 3.508 ms | 0.740 ms | 1.209 ms | 4.56× |
+| 10,000 map callbacks with two locals | 2.215 ms | 0.494 ms | 0.887 ms | 4.62× |
+
+The register tier reserves private slots for eligible straight-line
+functions and materializes committed locals on a guard exit. Callback
+batches reuse the binding map when writes stay private. Functions with
+complex control flow, named arguments, or defaults follow existing call
+paths. The paired ratios describe these two workloads.
+
+`local-functions-benchmark.json` records both programs, raw timings, and
+the repeat of the existing eleven cases. Reproduce the two new workloads
+with a previous VM executable.
+
+```sh
+python -B bang-cpp/tools/benchmark.py --case local_calls --case local_callbacks --samples 21 --baseline-bin path/to/previous/bang-vm
+```

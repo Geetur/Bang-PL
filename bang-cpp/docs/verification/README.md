@@ -36,3 +36,18 @@ Windows/MSVC, CMake, and the Boost backend still need platform verification.
 `PERFORMANCE.md` summarizes the benchmark. `benchmark.json` contains
 paired measurements and executable hashes. `profile.json` contains the
 instrumented profiles of the original native binary that guided the changes.
+
+## Local variables in the register tier
+
+The follow-up uses `Bang-PL-main (19).zip`. The Linux GCC/GMP release
+build passed 14,137 regression comparisons and all 390 evaluator cases
+with each frontend. The boundary suite also passed with optimizations
+enabled and with forced collection. Added cases cover global shadowing,
+captured writes, and restoring locals before evaluating a failed guard
+in the stack VM. ASan and UBSan passed the runtime and loader boundary
+checks and 390 evaluator cases with forced collection. The harness
+reports differences from the initial reference archive while testing the
+current checkout.
+
+See `local-functions-benchmark.json` for the updated executable hash,
+the two call workloads, and the rerun of the earlier benchmarks.

@@ -23,6 +23,7 @@ struct RegionInst {
 struct RegionInput {
     uint32_t id;
     bool constant, written;
+    bool initializes; // first access is a store on a straight-line leaf
     int parameter; // -1 for captured, global or block bindings
 };
 struct RegionCall {

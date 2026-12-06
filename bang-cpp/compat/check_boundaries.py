@@ -244,6 +244,21 @@ def main():
                     ('leaf fallback preserves the store before a failing operation',
                      'a=[0,0,0,0]; fn write {x}; a[0]=x; return a[x]; end; '
                      'r=0; for i 9; r=write{i}; end'),
+                    ('leaf locals survive fallback and shadow globals',
+                     'seed=99; fn mixed {x}; seed=x*2; shifted=seed+3; return shifted+0.5; end; '
+                     'r=0; for i 13; r=mixed{i}; end; print{r,seed}'),
+                    ('read before a shadowing store still sees the global',
+                     'n=9; fn shadow {x}; n=n+x; twice=n*2; return twice; end; print{shadow{2},n}'),
+                    ('leaf-local index failure preserves the diagnostic',
+                     'a=[1,2]; fn select {i}; offset=i+1; first=a[0]; return first+a[offset]; end; '
+                     'select{3}'),
+                    ('callback locals can batch without rerouting captured stores',
+                     'fn make {}; cell=0; fn update {x}; cell=x; doubled=x*2; return doubled; end; '
+                     'fn read_cell {} return cell; return [update,read_cell]; end; '
+                     'pair=make{}; r=map{range{40},pair[0]}; print{r[-1],pair[1]{}}'),
+                    ('batched local callback replays a mixed item',
+                     'fn adjust {x}; doubled=x*2; shifted=doubled+3; return shifted; end; '
+                     'items=range{40}+[0.5]; result=map{items,adjust}; print{result[-2:]}'),
                     ('changing a callee and using independent captures at one call site',
                      'fn make {n}; fn next {v}; n+=v; return n; end; return next; end; '
                      'a=make{1}; b=make{100}; f=a; r=0; for i 10; if i==5; f=b; end; '

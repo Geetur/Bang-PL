@@ -35,6 +35,13 @@ writes through captured bindings use the same cells as the stack VM. Pure
 callbacks can also reuse that binding map across a `map`, `filter`, or
 `reduce` invocation. The builtin task roots its input, output, and accumulator.
 
+In a straight-line leaf function, a first use that assigns a name can
+introduce a private slot in the register frame. The binding step still
+resolves existing captures. Global names are shadowed by those private
+slots when the assignment runs. On a guard exit the VM restores the
+locals from completed stores and resumes at the failing expression.
+Callback batching verifies that binding writes target private slots.
+
 ### Register tier contracts
 
 | Boundary | Contract |
@@ -42,7 +49,7 @@ callbacks can also reuse that binding map across a `map`, `filter`, or
 | Entry | Select an eligible region from the verified control flow. Resolve each binding once per invocation. Guard writes to tracked scopes and the call-depth limit. |
 | Operations | Use checked integer math and type and bounds guards. The hot path commits a write only after its checks succeed. Existing captured cells and typed array elements carry committed writes. |
 | Fallback | Each operation records the baseline instruction at the start of its replayable expression. Recreate omitted empty scopes and resume at that instruction. |
-| Calls | If an optimized callee has committed a write, materialize its frame at the callee's fallback instruction with the current parameter values. Resume the caller at the following store when the callee returns. |
+| Calls | Materialize a callee's frame at its fallback instruction with the current parameters and initialized private locals. Resume the caller at the following store when the callee returns. |
 | GC | Poll at bounded intervals. A collection that would need live registers goes through a baseline frame. Batched pure callbacks can collect between items using their rooted builtin task. |
 | Edits and tracing | Use the original VM path to preserve revision tracking, trace events, and staged work accounting. Forced collection also uses that path. |
 
