@@ -1,0 +1,37 @@
+{
+  "Function block": {
+    "prefix": "fn",
+    "body": ["fn ${1:name} {${2:input}}", "\t$0", "end"],
+    "description": "Declare a Bang function"
+  },
+  "Short function": {
+    "prefix": "fn-short",
+    "body": ["fn ${1:name} {${2:input}} return ${0:input}"],
+    "description": "Declare a one-expression function"
+  },
+  "Stage an edit": {
+    "prefix": "edit",
+    "body": ["${1:proposal} = edit ${2:target}", "\t$0", "end"],
+    "description": "Stage an isolated edit"
+  },
+  "Return an edit": {
+    "prefix": "return-edit",
+    "body": ["return edit ${1:target}", "\t$0", "end"],
+    "description": "Stage an edit and return its plan"
+  },
+  "Conditional": {
+    "prefix": "if",
+    "body": ["if ${1:condition}", "\t$0", "end"],
+    "description": "Insert an if block"
+  },
+  "Iterable loop": {
+    "prefix": "for",
+    "body": ["for ${1:item} ${2:values}", "\t$0", "end"],
+    "description": "Iterate through an input"
+  },
+  "Record": {
+    "prefix": "data",
+    "body": ["data ${1:Name} [${0:field}]"],
+    "description": "Declare a record"
+  }
+}

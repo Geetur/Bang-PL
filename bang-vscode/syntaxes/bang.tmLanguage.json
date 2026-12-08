@@ -1,0 +1,218 @@
+{
+  "name": "Bang",
+  "scopeName": "source.bang",
+  "fileTypes": [
+    "bang"
+  ],
+  "patterns": [
+    {
+      "include": "#comment"
+    },
+    {
+      "include": "#expression"
+    }
+  ],
+  "repository": {
+    "expression": {
+      "patterns": [
+        {
+          "include": "#fstring"
+        },
+        {
+          "include": "#string"
+        },
+        {
+          "include": "#literal"
+        },
+        {
+          "include": "#function"
+        },
+        {
+          "include": "#record"
+        },
+        {
+          "include": "#label"
+        },
+        {
+          "include": "#builtin"
+        },
+        {
+          "include": "#keyword"
+        },
+        {
+          "include": "#call"
+        },
+        {
+          "include": "#field"
+        },
+        {
+          "include": "#number"
+        },
+        {
+          "include": "#operator"
+        }
+      ]
+    },
+    "comment": {
+      "name": "comment.line.number-sign.bang",
+      "match": "#.*$"
+    },
+    "escape": {
+      "patterns": [
+        {
+          "name": "constant.character.escape.bang",
+          "match": "\\\\[nrtbfv\"'\\\\]"
+        },
+        {
+          "name": "invalid.illegal.escape.bang",
+          "match": "\\\\(?:.|$)"
+        }
+      ]
+    },
+    "string": {
+      "name": "string.quoted.double.bang",
+      "begin": "\"",
+      "end": "\"|$",
+      "patterns": [
+        {
+          "include": "#escape"
+        }
+      ]
+    },
+    "fstring": {
+      "name": "string.interpolated.bang",
+      "begin": "(?<![\\p{L}\\p{N}_])f\"",
+      "end": "\"|$",
+      "patterns": [
+        {
+          "include": "#escape"
+        },
+        {
+          "name": "constant.character.escape.bang",
+          "match": "\\{\\{|\\}\\}"
+        },
+        {
+          "include": "#interpolation"
+        },
+        {
+          "name": "invalid.illegal.interpolation.bang",
+          "match": "\\}"
+        }
+      ]
+    },
+    "interpolation": {
+      "begin": "\\{",
+      "end": "\\}|$",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.interpolation.begin.bang"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.interpolation.end.bang"
+        }
+      },
+      "contentName": "meta.interpolation.bang meta.embedded.expression.bang",
+      "patterns": [
+        {
+          "include": "#expression"
+        },
+        {
+          "include": "#interpolation-brace"
+        }
+      ]
+    },
+    "interpolation-brace": {
+      "begin": "\\{",
+      "end": "\\}|$",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.group.begin.bang"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.group.end.bang"
+        }
+      },
+      "patterns": [
+        {
+          "include": "#expression"
+        },
+        {
+          "include": "#interpolation-brace"
+        }
+      ]
+    },
+    "function": {
+      "match": "(^[ \\t]*|;[ \\t]*)(fn)[ \\t]+([\\p{L}_][\\p{L}\\p{N}_]*)(?=[ \\t]*\\{|[ \\t]+[\\p{L}_][\\p{L}\\p{N}_]*)",
+      "captures": {
+        "2": {
+          "name": "storage.type.function.bang"
+        },
+        "3": {
+          "name": "entity.name.function.bang"
+        }
+      }
+    },
+    "record": {
+      "match": "(?<![\\p{L}\\p{N}_])(data)[ \\t]+([\\p{L}_][\\p{L}\\p{N}_]*)",
+      "captures": {
+        "1": {
+          "name": "storage.type.data.bang"
+        },
+        "2": {
+          "name": "entity.name.type.bang"
+        }
+      }
+    },
+    "builtin": {
+      "name": "support.function.builtin.bang",
+      "match": "(?<![\\p{L}\\p{N}_])(?:@BUILTINS@)(?=[ \\t]*\\{)"
+    },
+    "keyword": {
+      "name": "keyword.control.bang",
+      "match": "(?<![\\p{L}\\p{N}_])(?:@KEYWORDS@)(?![\\p{L}\\p{N}_])"
+    },
+    "literal": {
+      "patterns": [
+        {
+          "name": "constant.language.bang",
+          "match": "(?<![\\p{L}\\p{N}_])(?:true|false|none|error)(?![\\p{L}\\p{N}_])(?![ \\t]*=(?!=))"
+        },
+        {
+          "name": "support.function.builtin.bang",
+          "match": "(?<![\\p{L}\\p{N}_])error(?=[ \\t]*\\{)"
+        }
+      ]
+    },
+    "label": {
+      "name": "variable.parameter.named.bang",
+      "match": "(?<![\\p{L}\\p{N}_])(?:end|input)(?=[ \\t]*=(?!=))"
+    },
+    "call": {
+      "name": "entity.name.function.call.bang",
+      "match": "(?<![\\p{L}\\p{N}_])[\\p{L}_][\\p{L}\\p{N}_]*(?=[ \\t]*\\{)"
+    },
+    "field": {
+      "match": "(\\.)([ \\t]*)([\\p{L}_][\\p{L}\\p{N}_]*)",
+      "captures": {
+        "1": {
+          "name": "punctuation.accessor.bang"
+        },
+        "3": {
+          "name": "variable.other.property.bang"
+        }
+      }
+    },
+    "number": {
+      "name": "constant.numeric.bang",
+      "match": "(?<![\\p{L}\\p{N}_])(?:[0-9]+(?:\\.[0-9]*)?|\\.[0-9]+)(?![\\p{L}\\p{N}_])"
+    },
+    "operator": {
+      "name": "keyword.operator.bang",
+      "match": "\\+=|-=|\\*=|/=|%=|==|!=|<=|>=|//|\\*\\*|&&|\\|\\||[=<>!+*/%-]"
+    }
+  }
+}

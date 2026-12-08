@@ -1,0 +1,143 @@
+{
+  "name": "bang-language",
+  "displayName": "Bang",
+  "description": "Editor and runtime integration for the Bang programming language",
+  "version": "0.1.0",
+  "publisher": "bang-lang",
+  "license": "MIT",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Programming Languages",
+    "Formatters"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/Geetur/Bang-PL"
+  },
+  "main": "./src/extension.js",
+  "extensionKind": [
+    "workspace"
+  ],
+  "activationEvents": [
+    "onLanguage:bang",
+    "onCommand:bang.runFile",
+    "onCommand:bang.checkFile"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "Editing and checking are available. Running a file requires trust.",
+      "restrictedConfigurations": [
+        "bang.pythonPath",
+        "bang.executablePath"
+      ]
+    }
+  },
+  "contributes": {
+    "languages": [
+      {
+        "id": "bang",
+        "aliases": [
+          "Bang"
+        ],
+        "extensions": [
+          ".bang"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "bang",
+        "scopeName": "source.bang",
+        "path": "./syntaxes/bang.tmLanguage.json"
+      }
+    ],
+    "snippets": [
+      {
+        "language": "bang",
+        "path": "./snippets/bang.json"
+      }
+    ],
+    "commands": [
+      {
+        "command": "bang.runFile",
+        "title": "Run Current File",
+        "category": "Bang",
+        "icon": "$(play)"
+      },
+      {
+        "command": "bang.checkFile",
+        "title": "Check Current File",
+        "category": "Bang"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "bang.runFile",
+          "when": "resourceLangId == bang && isWorkspaceTrusted",
+          "group": "navigation@1"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Bang",
+      "properties": {
+        "bang.pythonPath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "description": "Python 3.10+ executable used for Bang checks and runs. A blank value auto-detects Python."
+        },
+        "bang.checkOnType": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show errors from the Bang checker while editing."
+        },
+        "bang.executablePath": {
+          "type": "string",
+          "default": "",
+          "scope": "machine-overridable",
+          "description": "Optional bang-vm executable used by Run Current File. A blank value runs the included reference interpreter."
+        }
+      }
+    },
+    "problemMatchers": [
+      {
+        "name": "bang",
+        "owner": "bang-run",
+        "source": "Bang",
+        "fileLocation": "absolute",
+        "pattern": {
+          "regexp": "^(.+):(\\d+):(\\d+): BANG ERROR (.+)$",
+          "file": 1,
+          "line": 2,
+          "column": 3,
+          "message": 4
+        },
+        "severity": "error"
+      }
+    ],
+    "taskDefinitions": [
+      {
+        "type": "bang",
+        "properties": {
+          "file": {
+            "type": "string",
+            "description": "Bang source file to run."
+          }
+        }
+      }
+    ],
+    "configurationDefaults": {
+      "[bang]": {
+        "editor.tabSize": 4,
+        "editor.insertSpaces": true,
+        "editor.defaultFormatter": "bang-lang.bang-language"
+      }
+    }
+  }
+}
