@@ -2,7 +2,7 @@
   "name": "bang-language",
   "displayName": "Bang",
   "description": "Editor and runtime integration for the Bang programming language",
-  "version": "0.1.0",
+  "version": "0.2.1",
   "publisher": "bang-lang",
   "license": "MIT",
   "engines": {
@@ -23,7 +23,8 @@
   "activationEvents": [
     "onLanguage:bang",
     "onCommand:bang.runFile",
-    "onCommand:bang.checkFile"
+    "onCommand:bang.checkFile",
+    "onCommand:bang.testProject"
   ],
   "capabilities": {
     "untrustedWorkspaces": {
@@ -72,6 +73,11 @@
         "command": "bang.checkFile",
         "title": "Check Current File",
         "category": "Bang"
+      },
+      {
+        "command": "bang.testProject",
+        "title": "Test Project",
+        "category": "Bang"
       }
     ],
     "menus": {
@@ -90,7 +96,7 @@
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
-          "description": "Python 3.10+ executable used for Bang checks and runs. A blank value auto-detects Python."
+          "description": "Python executable for the reference fallback used by the universal edition."
         },
         "bang.checkOnType": {
           "type": "boolean",
@@ -101,7 +107,7 @@
           "type": "string",
           "default": "",
           "scope": "machine-overridable",
-          "description": "Optional bang-vm executable used by Run Current File. A blank value runs the included reference interpreter."
+          "description": "Optional Bang VM executable. Platform editions use the included VM by default."
         }
       }
     },

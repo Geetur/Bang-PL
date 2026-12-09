@@ -1,5 +1,6 @@
 "use strict";
 
+const path = require("node:path");
 const catalog = require("./catalog.json");
 
 const keywords = new Set(catalog.keywords);
@@ -263,6 +264,7 @@ function indexDocument(text) {
     const blocks = [];
     const folds = [];
     const symbols = [];
+    const imports = [];
     let current = root;
 
     function child(parent, start, end, kind) {
@@ -300,6 +302,33 @@ function indexDocument(text) {
         }
 
         for (const token of items) token.scope = current;
+
+        if (!block && head === "import" && items[1]?.value === '"') {
+            const string = items[1];
+            const raw = text.slice(string.start, string.end);
+            const explicit = items[2]?.value === "as" && isName(items[3]) ? items[3] : undefined;
+            const complete = raw.length > 1 && raw.endsWith('"');
+            let file;
+            if (complete) {
+                try { file = JSON.parse(raw); } catch { /* Native checking reports invalid escapes. */ }
+            }
+            imports.push({token: string, path: file});
+            const name = explicit?.value ?? (file && path.basename(file, ".bang"));
+            if (name && /^[\p{L}_][\p{L}\p{N}_]*$/u.test(name) && !keywords.has(name)) {
+                const token = explicit ?? {...string, value: name, start: string.start + 1,
+                    end: string.end - 1};
+                const binding = declare(root, token, "module", 0);
+                binding.implicitImport = !explicit;
+                symbols.push({binding, token, start: first.start, end: items.at(-1).end});
+            }
+            statement.after = after;
+            continue;
+        }
+        if (!block && head === "export" && isName(items[1])) {
+            first.scope = undefined;
+            statement.after = after;
+            continue;
+        }
 
         // Only a statement-leading fn declares a name. Elsewhere an identifier is the args array.
         let declaredFunction;
@@ -407,7 +436,7 @@ function indexDocument(text) {
         token.binding = parameter.binding;
         parameter.binding.references.push(token);
     }
-    return {...scanned, statements, root, folds, symbols, text};
+    return {...scanned, statements, root, folds, symbols, imports, text};
 }
 
 function bindParameters(body, fn) {

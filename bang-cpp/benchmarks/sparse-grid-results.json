@@ -1,0 +1,972 @@
+{
+  "host": "Linux-6.18.64-x86_64-with-glibc2.41",
+  "machine": "x86_64",
+  "python": "3.12.16",
+  "vm": "Bang native bytecode VM 0.2.0 (C++23, bytecode ABI 1)",
+  "vm_sha256": "3b30129be5ffa69e343a736c805077f2f95c73659fe65e88c31a3258f6a7d9ab",
+  "cpu_count": 9,
+  "rounds": 20,
+  "repeats": 5,
+  "cases": [
+    {
+      "side": 32,
+      "writes": 3,
+      "samples": {
+        "bang": [
+          {
+            "output": "OK 32 20",
+            "wall_ns": 29256444,
+            "peak_rss_kib": 14336,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 11373232
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 180976
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 2841791
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 10448272
+              }
+            },
+            "vm_stats": {
+              "instructions": 3852,
+              "region_entries": 0,
+              "region_steps": 0,
+              "region_guard_exits": 0,
+              "collections": 0,
+              "live_objects": 1856,
+              "peak_objects": 1856,
+              "load_ns": 984408,
+              "run_ns": 25138931
+            }
+          },
+          {
+            "output": "OK 32 20",
+            "wall_ns": 22185217,
+            "peak_rss_kib": 14464,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 6984836
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 189149
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 3641228
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 6065044
+              }
+            },
+            "vm_stats": {
+              "instructions": 3852,
+              "region_entries": 0,
+              "region_steps": 0,
+              "region_guard_exits": 0,
+              "collections": 0,
+              "live_objects": 1856,
+              "peak_objects": 1856,
+              "load_ns": 737555,
+              "run_ns": 17278778
+            }
+          },
+          {
+            "output": "OK 32 20",
+            "wall_ns": 8868181,
+            "peak_rss_kib": 14464,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 2709908
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 155931
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 814457
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 1675826
+              }
+            },
+            "vm_stats": {
+              "instructions": 3852,
+              "region_entries": 0,
+              "region_steps": 0,
+              "region_guard_exits": 0,
+              "collections": 0,
+              "live_objects": 1856,
+              "peak_objects": 1856,
+              "load_ns": 691858,
+              "run_ns": 5559528
+            }
+          },
+          {
+            "output": "OK 32 20",
+            "wall_ns": 9642876,
+            "peak_rss_kib": 14464,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 2784515
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 165223
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 887185
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 2125395
+              }
+            },
+            "vm_stats": {
+              "instructions": 3852,
+              "region_entries": 0,
+              "region_steps": 0,
+              "region_guard_exits": 0,
+              "collections": 0,
+              "live_objects": 1856,
+              "peak_objects": 1856,
+              "load_ns": 767279,
+              "run_ns": 6330082
+            }
+          },
+          {
+            "output": "OK 32 20",
+            "wall_ns": 12014655,
+            "peak_rss_kib": 14464,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 2867921
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 192523
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 1053438
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 2068634
+              }
+            },
+            "vm_stats": {
+              "instructions": 3852,
+              "region_entries": 0,
+              "region_steps": 0,
+              "region_guard_exits": 0,
+              "collections": 0,
+              "live_objects": 1856,
+              "peak_objects": 1856,
+              "load_ns": 865023,
+              "run_ns": 6412744
+            }
+          }
+        ],
+        "python": [
+          {
+            "output": "OK 32 20",
+            "wall_ns": 51156565,
+            "peak_rss_kib": 14464,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 20341
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 502710
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 89675
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 56556
+              }
+            },
+            "vm_stats": null
+          },
+          {
+            "output": "OK 32 20",
+            "wall_ns": 86022251,
+            "peak_rss_kib": 14464,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 20891
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 365269
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 67700
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 56483
+              }
+            },
+            "vm_stats": null
+          },
+          {
+            "output": "OK 32 20",
+            "wall_ns": 64051630,
+            "peak_rss_kib": 14464,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 25186
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 595634
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 82170
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 59397
+              }
+            },
+            "vm_stats": null
+          },
+          {
+            "output": "OK 32 20",
+            "wall_ns": 65795256,
+            "peak_rss_kib": 14464,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 22013
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 485618
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 70416
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 58386
+              }
+            },
+            "vm_stats": null
+          },
+          {
+            "output": "OK 32 20",
+            "wall_ns": 59348061,
+            "peak_rss_kib": 14464,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 20661
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 366078
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 68650
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 86236
+              }
+            },
+            "vm_stats": null
+          }
+        ]
+      },
+      "bang": {
+        "phase_us": {
+          "stage": 143.39605,
+          "preview": 9.0488,
+          "apply": 52.6719,
+          "undo": 106.26975
+        },
+        "peak_rss_mib": 14.125,
+        "wall_ms": 12.014655
+      },
+      "python": {
+        "phase_us": {
+          "stage": 1.0445499999999999,
+          "preview": 24.280900000000003,
+          "apply": 3.5208000000000004,
+          "undo": 2.9193000000000002
+        },
+        "peak_rss_mib": 14.125,
+        "wall_ms": 64.05163
+      }
+    },
+    {
+      "side": 128,
+      "writes": 3,
+      "samples": {
+        "bang": [
+          {
+            "output": "OK 128 20",
+            "wall_ns": 259902517,
+            "peak_rss_kib": 70984,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 101792039
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 1665330
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 16622693
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 130022445
+              }
+            },
+            "vm_stats": {
+              "instructions": 5004,
+              "region_entries": 0,
+              "region_steps": 0,
+              "region_guard_exits": 0,
+              "collections": 1,
+              "live_objects": 2140,
+              "peak_objects": 4183,
+              "load_ns": 937399,
+              "run_ns": 251546470
+            }
+          },
+          {
+            "output": "OK 128 20",
+            "wall_ns": 213376385,
+            "peak_rss_kib": 70984,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 107562731
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 1612075
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 13718398
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 83506773
+              }
+            },
+            "vm_stats": {
+              "instructions": 5004,
+              "region_entries": 0,
+              "region_steps": 0,
+              "region_guard_exits": 0,
+              "collections": 1,
+              "live_objects": 2140,
+              "peak_objects": 4183,
+              "load_ns": 779817,
+              "run_ns": 207650382
+            }
+          },
+          {
+            "output": "OK 128 20",
+            "wall_ns": 56546910,
+            "peak_rss_kib": 70984,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 25360567
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 1701000
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 4933019
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 17226261
+              }
+            },
+            "vm_stats": {
+              "instructions": 5004,
+              "region_entries": 0,
+              "region_steps": 0,
+              "region_guard_exits": 0,
+              "collections": 1,
+              "live_objects": 2140,
+              "peak_objects": 4183,
+              "load_ns": 857372,
+              "run_ns": 50067974
+            }
+          },
+          {
+            "output": "OK 128 20",
+            "wall_ns": 50842935,
+            "peak_rss_kib": 70984,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 23859219
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 1993025
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 4107443
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 14293596
+              }
+            },
+            "vm_stats": {
+              "instructions": 5004,
+              "region_entries": 0,
+              "region_steps": 0,
+              "region_guard_exits": 0,
+              "collections": 1,
+              "live_objects": 2140,
+              "peak_objects": 4183,
+              "load_ns": 729263,
+              "run_ns": 44984886
+            }
+          },
+          {
+            "output": "OK 128 20",
+            "wall_ns": 194925231,
+            "peak_rss_kib": 70984,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 92377073
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 1698478
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 15188692
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 79098524
+              }
+            },
+            "vm_stats": {
+              "instructions": 5004,
+              "region_entries": 0,
+              "region_steps": 0,
+              "region_guard_exits": 0,
+              "collections": 1,
+              "live_objects": 2140,
+              "peak_objects": 4183,
+              "load_ns": 674142,
+              "run_ns": 189252245
+            }
+          }
+        ],
+        "python": [
+          {
+            "output": "OK 128 20",
+            "wall_ns": 66387251,
+            "peak_rss_kib": 14464,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 23976
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 6450520
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 124422
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 89663
+              }
+            },
+            "vm_stats": null
+          },
+          {
+            "output": "OK 128 20",
+            "wall_ns": 64621990,
+            "peak_rss_kib": 14464,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 28144
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 6278077
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 118282
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 109211
+              }
+            },
+            "vm_stats": null
+          },
+          {
+            "output": "OK 128 20",
+            "wall_ns": 60400064,
+            "peak_rss_kib": 14464,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 23812
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 5921541
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 130913
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 86676
+              }
+            },
+            "vm_stats": null
+          },
+          {
+            "output": "OK 128 20",
+            "wall_ns": 55797673,
+            "peak_rss_kib": 14464,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 23637
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 5706843
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 112830
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 84775
+              }
+            },
+            "vm_stats": null
+          },
+          {
+            "output": "OK 128 20",
+            "wall_ns": 92081780,
+            "peak_rss_kib": 14464,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 25166
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 5945548
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 132796
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 170009
+              }
+            },
+            "vm_stats": null
+          }
+        ]
+      },
+      "bang": {
+        "phase_us": {
+          "stage": 4618.85365,
+          "preview": 84.92389999999999,
+          "apply": 685.9199,
+          "undo": 3954.9262000000003
+        },
+        "peak_rss_mib": 69.3203125,
+        "wall_ms": 194.925231
+      },
+      "python": {
+        "phase_us": {
+          "stage": 1.1987999999999999,
+          "preview": 297.2774,
+          "apply": 6.221100000000001,
+          "undo": 4.483149999999999
+        },
+        "peak_rss_mib": 14.125,
+        "wall_ms": 64.62199
+      }
+    },
+    {
+      "side": 256,
+      "writes": 3,
+      "samples": {
+        "bang": [
+          {
+            "output": "OK 256 20",
+            "wall_ns": 441149367,
+            "peak_rss_kib": 163272,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 226708056
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 8211692
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 32219958
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 157930688
+              }
+            },
+            "vm_stats": {
+              "instructions": 6540,
+              "region_entries": 0,
+              "region_steps": 0,
+              "region_guard_exits": 0,
+              "collections": 2,
+              "live_objects": 3528,
+              "peak_objects": 4851,
+              "load_ns": 679800,
+              "run_ns": 431678936
+            }
+          },
+          {
+            "output": "OK 256 20",
+            "wall_ns": 273475375,
+            "peak_rss_kib": 163272,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 133080718
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 6593226
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 28654961
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 82175277
+              }
+            },
+            "vm_stats": {
+              "instructions": 6540,
+              "region_entries": 0,
+              "region_steps": 0,
+              "region_guard_exits": 0,
+              "collections": 2,
+              "live_objects": 3528,
+              "peak_objects": 4851,
+              "load_ns": 802120,
+              "run_ns": 253131708
+            }
+          },
+          {
+            "output": "OK 256 20",
+            "wall_ns": 158693706,
+            "peak_rss_kib": 163272,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 79222272
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 5600998
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 17918610
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 43104278
+              }
+            },
+            "vm_stats": {
+              "instructions": 6540,
+              "region_entries": 0,
+              "region_steps": 0,
+              "region_guard_exits": 0,
+              "collections": 2,
+              "live_objects": 3528,
+              "peak_objects": 4851,
+              "load_ns": 743775,
+              "run_ns": 148291969
+            }
+          },
+          {
+            "output": "OK 256 20",
+            "wall_ns": 200426640,
+            "peak_rss_kib": 163272,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 97685669
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 6083969
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 18131883
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 63450192
+              }
+            },
+            "vm_stats": {
+              "instructions": 6540,
+              "region_entries": 0,
+              "region_steps": 0,
+              "region_guard_exits": 0,
+              "collections": 2,
+              "live_objects": 3528,
+              "peak_objects": 4851,
+              "load_ns": 968665,
+              "run_ns": 187973479
+            }
+          },
+          {
+            "output": "OK 256 20",
+            "wall_ns": 159266810,
+            "peak_rss_kib": 163272,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 79578474
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 5665834
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 17044460
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 43347721
+              }
+            },
+            "vm_stats": {
+              "instructions": 6540,
+              "region_entries": 0,
+              "region_steps": 0,
+              "region_guard_exits": 0,
+              "collections": 2,
+              "live_objects": 3528,
+              "peak_objects": 4851,
+              "load_ns": 775260,
+              "run_ns": 148654980
+            }
+          }
+        ],
+        "python": [
+          {
+            "output": "OK 256 20",
+            "wall_ns": 92471362,
+            "peak_rss_kib": 15360,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 24877
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 24409477
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 210059
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 149193
+              }
+            },
+            "vm_stats": null
+          },
+          {
+            "output": "OK 256 20",
+            "wall_ns": 101402642,
+            "peak_rss_kib": 15360,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 30167
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 25493429
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 287537
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 125498
+              }
+            },
+            "vm_stats": null
+          },
+          {
+            "output": "OK 256 20",
+            "wall_ns": 79166391,
+            "peak_rss_kib": 15360,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 29034
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 23623161
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 187908
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 122903
+              }
+            },
+            "vm_stats": null
+          },
+          {
+            "output": "OK 256 20",
+            "wall_ns": 95734423,
+            "peak_rss_kib": 15360,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 30263
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 26335453
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 199665
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 184211
+              }
+            },
+            "vm_stats": null
+          },
+          {
+            "output": "OK 256 20",
+            "wall_ns": 83946202,
+            "peak_rss_kib": 15360,
+            "profile": {
+              "stage": {
+                "calls": 20,
+                "nanoseconds": 29045
+              },
+              "preview": {
+                "calls": 20,
+                "nanoseconds": 23547359
+              },
+              "apply": {
+                "calls": 20,
+                "nanoseconds": 190740
+              },
+              "undo": {
+                "calls": 20,
+                "nanoseconds": 122583
+              }
+            },
+            "vm_stats": null
+          }
+        ]
+      },
+      "bang": {
+        "phase_us": {
+          "stage": 4884.28345,
+          "preview": 304.19845000000004,
+          "apply": 906.59415,
+          "undo": 3172.5096000000003
+        },
+        "peak_rss_mib": 159.4453125,
+        "wall_ms": 200.42664
+      },
+      "python": {
+        "phase_us": {
+          "stage": 1.45225,
+          "preview": 1220.47385,
+          "apply": 9.98325,
+          "undo": 6.2749
+        },
+        "peak_rss_mib": 15.0,
+        "wall_ms": 92.471362
+      }
+    }
+  ]
+}

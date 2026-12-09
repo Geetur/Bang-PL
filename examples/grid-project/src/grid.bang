@@ -1,0 +1,23 @@
+import "../vendor/tiles.bang"
+export new_board, move, show
+
+fn new_board {} return tiles.new_board{}
+
+fn distance {r, c, y, x} return abs{r - y} + abs{c - x}
+
+fn move {board, source, dest}
+    [r, c] = source
+    [y, x] = dest
+    assert{r >= 0 && c >= 0 && y >= 0 && x >= 0, message="use zero-based coordinates"}
+    assert{distance{r, c, y, x} == 1, message="move one square"}
+    tile = board[r, c]
+    assert{tile != tiles.empty && tile != "#", message="choose a tile"}
+    assert{board[y, x] == tiles.empty, message="destination is occupied"}
+    board[r, c] = tiles.empty
+    board[y, x] = tile
+end
+
+fn show {label, board}
+    rows = map{board, transform=fn {row} return join{row}}
+    print{label, join{rows, sep=" / "}, sep="  "}
+end

@@ -9,6 +9,9 @@
       "include": "#comment"
     },
     {
+      "include": "#module-declaration"
+    },
+    {
       "include": "#expression"
     }
   ],
@@ -213,6 +216,35 @@
     "operator": {
       "name": "keyword.operator.bang",
       "match": "\\+=|-=|\\*=|/=|%=|==|!=|<=|>=|//|\\*\\*|&&|\\|\\||[=<>!+*/%-]"
+    },
+    "module-declaration": {
+      "patterns": [
+        {
+          "match": "(^|\\G|;)[ \\t]*(import)[ \\t]+(\"(?:\\\\.|[^\"\\\\])*\")(?:[ \\t]+(as)[ \\t]+([\\p{L}_][\\p{L}\\p{N}_]*))?",
+          "captures": {
+            "2": {
+              "name": "keyword.control.import.bang"
+            },
+            "3": {
+              "name": "string.quoted.double.bang"
+            },
+            "4": {
+              "name": "keyword.control.import.bang"
+            },
+            "5": {
+              "name": "entity.name.namespace.bang"
+            }
+          }
+        },
+        {
+          "match": "(^|\\G|;)[ \\t]*(export)(?=[ \\t]+[\\p{L}_])",
+          "captures": {
+            "2": {
+              "name": "keyword.control.export.bang"
+            }
+          }
+        }
+      ]
     }
   }
 }

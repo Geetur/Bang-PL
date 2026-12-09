@@ -1,0 +1,20 @@
+import "../src/grid.bang"
+
+board = grid.new_board{}
+east = edit board
+    grid.move{board, [0, 0], [0, 1]}
+end
+south = edit board
+    grid.move{board, [0, 2], [1, 2]}
+end
+alternative = edit board
+    grid.move{board, [0, 0], [1, 0]}
+end
+assert{len{conflicts{east, alternative}} > 0}
+merged = east + south
+assert{len{merged} == 4 && board == preview{merged, before=true}}
+assert{preview{merged} == [[".", "A", ".", "."], [".", ".", "B", "."]]}
+commit = apply{merged}
+assert{commit.ok}
+rejected = apply{alternative}
+assert{!rejected.ok && board == preview{merged}}

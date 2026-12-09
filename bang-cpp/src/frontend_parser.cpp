@@ -766,7 +766,38 @@ namespace bang::front {
                 }
                 return expression(ts);
             }
-            void parse(std::ostream* tokens) {
+            static bool module_clause(Tokens line) {
+                if (line.size() < 2 || line[0].type != Ident) return false;
+                if (line[0].text == "export") return line[1].type == Ident;
+                return line[0].text == "import" &&
+                    (line[1].type == String || line[1].type == FString || line[1].type == Ident);
+            }
+
+            void read_module_clause(Tokens line, SourceInterface& unit) {
+                if (line[0].text == "import") {
+                    if (line[1].type != String) fail("import expects a quoted .bang path", line[1]);
+                    SourceName alias{"", line[1].span};
+                    if (line.size() != 2) {
+                        if (line.size() != 4 || line[2].type != Ident || line[2].text != "as" ||
+                            line[3].type != Ident)
+                            fail("expected 'as name' after the import path", line[2]);
+                        alias = {line[3].text, line[3].span};
+                    }
+                    unit.imports.push_back({line[1].text, line[1].span, std::move(alias)});
+                    return;
+                }
+                for (size_t i = 1; i < line.size(); ++i) {
+                    if (i % 2 == 0) {
+                        if (line[i].type != Comma) fail("expected ',' between exported names", line[i]);
+                    } else {
+                        if (line[i].type != Ident) fail("export expects an identifier", line[i]);
+                        unit.exports.push_back({line[i].text, line[i].span});
+                    }
+                }
+                if (line.size() % 2 != 0) fail("expected a name after ','", line.back());
+            }
+
+            void parse(std::ostream* tokens, SourceInterface* unit = nullptr) {
                 std::vector<Tokens>lines;
                 std::vector<Token>opens;
                 size_t start = 0;
@@ -812,7 +843,8 @@ namespace bang::front {
                     *tokens<<Json(std::move(statements)).dump()<<'\n';
                 }
                 std::vector<Node*>nodes;
-                for (auto line:lines)nodes.push_back(statement(line));
+                for (auto line : lines)
+                    nodes.push_back(unit && module_clause(line) ? nullptr : statement(line));
                 struct Frame {
                     Node*owner;
                     std::vector<Node*>*body;
@@ -825,7 +857,21 @@ namespace bang::front {
                     if (stack.empty())ast.roots.push_back(n);
                     else stack.back().body->push_back(n);
                 };
-                for (auto*n:nodes) {
+                size_t body_start = 0;
+                for (size_t i = 0; i < nodes.size(); ++i) {
+                    auto* n = nodes[i];
+                    if (!n) {
+                        auto line = lines[i];
+                        if (!stack.empty()) fail(line.front().text + " is only valid at file scope", line.front());
+                        read_module_clause(line, *unit);
+                        size_t start_offset = line.front().offset, end_offset = line.back().end;
+                        unit->body.append(ast.source, body_start, start_offset - body_start);
+                        // Keep character columns stable when a Unicode path precedes a semicolon.
+                        for (size_t p = start_offset; p < end_offset; p = lexer.advance(p))
+                            unit->body += ' ';
+                        body_start = end_offset;
+                        continue;
+                    }
                     Kind k = n->kind;
                     if (k == Kind::Elif || k == Kind::Else) {
                         std::string name = k == Kind::Else?"else":"elif";
@@ -863,10 +909,11 @@ namespace bang::front {
                     append(n);
                 }
                 if (!stack.empty())fail("missing 'end' for '"+std::string(blockname(stack.back().owner->kind))+"' block opened here", stack.back().owner->span);
+                if (unit) unit->body.append(ast.source, body_start, ast.source.size() - body_start);
             }
         };
     }
-    AST parse_source(std::string source, std::ostream* tokens) {
+    static AST parse_unit(std::string source, std::ostream* tokens, SourceInterface* unit = nullptr) {
         AST ast;
         for (size_t p = 0; p<source.size(); ++p) {
             if (source[p] == '\r') {
@@ -875,7 +922,46 @@ namespace bang::front {
             } else ast.source += source[p];
         }
         Parser parser(ast);
-        parser.parse(tokens);
+        parser.parse(tokens, unit);
         return ast;
+    }
+
+    AST parse_source(std::string source, std::ostream* tokens) {
+        return parse_unit(std::move(source), tokens);
+    }
+
+    bool module_identifier(std::string_view text) {
+        if (text.empty() || keywords.contains(std::string(text))) return false;
+        try { validate_utf8(text); }
+        catch (const std::invalid_argument&) { return false; }
+        for (size_t i = 0; i < text.size(); ) {
+            const auto cp = codepoint(text, i);
+            if (cp != '_' && !(i == 0 ? unicode_alpha(cp) : unicode_alnum(cp))) return false;
+            i += cp < 128 ? 1 : cp < 2048 ? 2 : cp < 65536 ? 3 : 4;
+        }
+        return true;
+    }
+
+    SourceInterface inspect_module(std::string source) {
+        SourceInterface unit;
+        auto ast = parse_unit(std::move(source), nullptr, &unit);
+        std::set<std::string> seen;
+        auto binding = [&](const Node* node) {
+            if (seen.insert(node->text).second) unit.bindings.push_back({node->text, node->span});
+        };
+        for (const auto* node : ast.roots) {
+            if (node->kind == Kind::Data || (node->kind == Kind::Function && node->declared)) binding(node);
+            else if ((node->kind == Kind::Assignment || node->kind == Kind::Edit) && node->a) {
+                std::vector<Node*> pending{node->a};
+                while (!pending.empty()) {
+                    const auto* target = unbox(pending.back());
+                    pending.pop_back();
+                    if (target->kind == Kind::Identifier) binding(target);
+                    else if (target->kind == Kind::Array)
+                        pending.insert(pending.end(), target->items.rbegin(), target->items.rend());
+                }
+            }
+        }
+        return unit;
     }
 }

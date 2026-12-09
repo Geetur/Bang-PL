@@ -1,0 +1,21 @@
+import "../src/grid.bang"
+
+board = grid.new_board{}
+move = edit board
+    grid.move{board, [0, 0], [0, 1]}
+end
+commit = apply{move}
+assert{commit.ok}
+board[1, 3] = "#"
+reverted = undo{commit.receipt}
+assert{reverted.ok && board == [["A", ".", "B", "."], [".", ".", ".", "#"]]}
+retry = apply{move}
+assert{!retry.ok}
+fresh = edit board
+    grid.move{board, [0, 0], [0, 1]}
+end
+result = apply{fresh}
+assert{result.ok}
+board[0, 0] = "C"
+blocked = undo{result.receipt}
+assert{!blocked.ok && board == [["C", "A", "B", "."], [".", ".", ".", "#"]]}

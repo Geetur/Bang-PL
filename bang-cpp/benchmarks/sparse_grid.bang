@@ -1,0 +1,26 @@
+fn round_trip {grid, middle, last}
+    proposal = edit grid
+        grid[0, 0] += 1
+        grid[middle, middle] += 1
+        grid[last, last] += 1
+    end
+    assert{proposal.ok && len{proposal} == 3}
+    view = preview{proposal}
+    assert{view[0, 0] == 1 && view[middle, middle] == 1 && view[last, last] == 1}
+    view[0, 0] = 5
+    assert{grid[0, 0] == 0}
+
+    commit = apply{proposal}
+    assert{commit.ok && grid[0, 0] == 1 && grid[middle, middle] == 1 && grid[last, last] == 1}
+    reverted = undo{commit.receipt}
+    assert{reverted.ok && grid[0, 0] == 0 && grid[middle, middle] == 0 && grid[last, last] == 0}
+end
+
+grid = []
+for row side
+    append{grid, range{side} * 0}
+end
+for trial rounds
+    round_trip{grid, side // 2, side - 1}
+end
+print{"OK", side, rounds}

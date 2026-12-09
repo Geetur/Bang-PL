@@ -39,6 +39,8 @@ class Edit {
     replace(uri, range, value) { this.edits.push({uri, range, value}); }
 }
 const vscode = {
+    Uri: {file: fsPath => ({fsPath, path: fsPath, scheme: "file"})},
+    DocumentLink: class { constructor(range, target) { Object.assign(this, {range, target}); } },
     Range, WorkspaceEdit: Edit,
     Diagnostic: class { constructor(range, message, severity) { Object.assign(this, {range, message, severity}); } },
     CompletionItem: class { constructor(label, kind) { Object.assign(this, {label, kind}); } },
@@ -95,7 +97,9 @@ const vscode = {
         textDocuments: [], isTrusted: true, config: {},
         getConfiguration() { return {get: (key, fallback) => this.config[key] ?? fallback}; },
         getWorkspaceFolder: () => undefined,
+        saveAll: async () => true,
         onDidOpenTextDocument: handler("open"), onDidCloseTextDocument: handler("close"),
+        onDidSaveTextDocument: handler("save"),
         onDidChangeTextDocument: handler("change"), onDidChangeConfiguration: handler("config"),
         onDidGrantWorkspaceTrust: handler("trust"),
     },
@@ -302,6 +306,80 @@ test("checking is side-effect free and Run uses the configured interpreter or VM
         assert.match(errors.at(-1), /Trust this workspace/);
     } finally {
         vscode.workspace.isTrusted = true;
+        vscode.workspace.config = {};
+        fs.rmSync(dir, {recursive: true, force: true});
+    }
+});
+
+test("uses the native VM for unsaved project diagnostics and test tasks", {
+    skip: !process.env.BANG_TEST_VM,
+}, async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bang native project "));
+    try {
+        const file = path.join(dir, "main.bang");
+        fs.writeFileSync(file, "print{math.value}");
+        fs.writeFileSync(path.join(dir, "math.bang"), "value = 42");
+        fs.writeFileSync(path.join(dir, "test.bang"), "assert{math.value == 42}");
+        const project = path.join(dir, "bang.json");
+        fs.writeFileSync(project, JSON.stringify({
+            version: 1,
+            entry: "main.bang",
+            modules: {math: {file: "math.bang", exports: ["value"]}},
+            uses: ["math"],
+            tests: ["test.bang"],
+        }));
+        const vm = process.env.BANG_TEST_VM;
+        const doc = document('print{f"😀 {unknown}"}', file);
+        vscode.workspace.config = {executablePath: vm, pythonPath: path.join(dir, "absent")};
+        vscode.window.activeTextEditor = {document: doc};
+        await commands.get("bang.checkFile")();
+        const diagnostics = problems.get(doc.uri.toString());
+        assert.equal(diagnostics[0].code, "SemanticError");
+        assert.equal(diagnostics[0].range.start.character, doc.getText().indexOf("unknown"));
+        await commands.get("bang.testProject")();
+        const task = seenTasks.at(-1);
+        assert.equal(task.execution.command, vm);
+        assert.deepEqual(task.execution.args, ["--project", project, "--test", "--editor-diagnostics"]);
+        const processResult = spawnSync(task.execution.command, task.execution.args, {encoding: "utf8"});
+        assert.equal(processResult.status, 0, processResult.stderr);
+        assert.ok(processResult.stdout.includes("1/1 test files passed"));
+    } finally {
+        vscode.workspace.config = {};
+        fs.rmSync(dir, {recursive: true, force: true});
+    }
+});
+
+test("links and runs source imports in a folder without a manifest", {
+    skip: !process.env.BANG_TEST_VM,
+}, async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bang source imports "));
+    try {
+        const entry = path.join(dir, "main.bang");
+        const dependency = path.join(dir, "utils.bang");
+        const source = 'import "utils.bang" as math\nprint{math.twice{21}}\n';
+        fs.writeFileSync(entry, source);
+        fs.writeFileSync(dependency, "fn twice {x} return x * 2");
+        const vm = process.env.BANG_TEST_VM;
+        const doc = document(source, entry);
+        vscode.workspace.config = {executablePath: vm, pythonPath: path.join(dir, "absent")};
+        vscode.window.activeTextEditor = {document: doc};
+        const [link] = providers.get("DocumentLinkProvider").provideDocumentLinks(doc);
+        assert.equal(link.target.fsPath, dependency);
+        await commands.get("bang.checkFile")();
+        assert.deepEqual(problems.get(doc.uri.toString()), []);
+        await commands.get("bang.runFile")();
+        const task = seenTasks.at(-1);
+        assert.deepEqual(task.execution.args, [entry, "--editor-diagnostics"]);
+        const result = spawnSync(task.execution.command, task.execution.args, {encoding: "utf8"});
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stdout.trim(), "42");
+
+        fs.writeFileSync(dependency, "fn twice {x}\n    return x +\nend");
+        await commands.get("bang.checkFile")();
+        const diagnostics = problems.get(doc.uri.toString());
+        assert.equal(diagnostics[0].code, "ParserError");
+        assert.ok(diagnostics[0].message.includes("utils.bang:2"));
+    } finally {
         vscode.workspace.config = {};
         fs.rmSync(dir, {recursive: true, force: true});
     }

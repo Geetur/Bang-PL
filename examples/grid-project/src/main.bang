@@ -1,0 +1,20 @@
+import "grid.bang"
+
+board = grid.new_board{}
+grid.show{"Initial", board}
+
+east = edit board
+    grid.move{board, [0, 0], [0, 1]}
+end
+south = edit board
+    grid.move{board, [0, 2], [1, 2]}
+end
+merged = east + south
+grid.show{"Preview", preview{merged}}
+commit = apply{merged}
+assert{commit.ok}
+grid.show{"Committed", board}
+board[1, 3] = "#"
+reverted = undo{commit.receipt}
+assert{reverted.ok}
+grid.show{"Undone, wall kept", board}

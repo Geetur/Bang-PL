@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "entry": "src/main.bang",
+  "dependencies": [
+    "vendor/tiles.bang"
+  ],
+  "tests": [
+    "tests/merge.bang",
+    "tests/undo.bang"
+  ]
+}

@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import re
+import struct
 import sys
 from dataclasses import asdict
 from pathlib import Path
@@ -19,6 +20,7 @@ CONTENT_TYPES = {
     "py": "text/plain",
     "md": "text/markdown",
     "vsixmanifest": "text/xml",
+    "exe": "application/octet-stream",
 }
 
 
@@ -30,27 +32,30 @@ def literal_pattern(names):
     return "|".join(re.escape(name) for name in sorted(names, key=lambda s: (-len(s), s)))
 
 
-def write_archive(path, files):
+def write_archive(path, files, executable=()):
     path.parent.mkdir(parents=True, exist_ok=True)
     with ZipFile(path, "w") as archive:
         for name, data in sorted(files.items()):
             entry = ZipInfo(name, date_time=(2026, 1, 1, 0, 0, 0))
             entry.compress_type = ZIP_DEFLATED
-            entry.external_attr = 0o100644 << 16
+            entry.create_system = 3
+            entry.external_attr = (0o100755 if name in executable else 0o100644) << 16
             archive.writestr(entry, data)
 
 
-def manifest_xml(manifest):
+def manifest_xml(manifest, target=None):
     package = ET.Element(
         "PackageManifest",
         {"Version": "2.0.0", "xmlns": "http://schemas.microsoft.com/developer/vsx-schema/2011"},
     )
     metadata = ET.SubElement(package, "Metadata")
-    ET.SubElement(
-        metadata, "Identity",
-        {"Id": manifest["name"], "Version": manifest["version"],
-         "Language": "en-US", "Publisher": manifest["publisher"]},
-    )
+    identity = {
+        "Id": manifest["name"], "Version": manifest["version"],
+        "Language": "en-US", "Publisher": manifest["publisher"],
+    }
+    if target:
+        identity["TargetPlatform"] = target
+    ET.SubElement(metadata, "Identity", identity)
     ET.SubElement(metadata, "DisplayName").text = manifest["displayName"]
     ET.SubElement(metadata, "Description").text = manifest["description"]
     ET.SubElement(metadata, "Categories").text = ", ".join(manifest["categories"])
@@ -87,7 +92,8 @@ def content_types_xml(files):
         )
     for name in files:
         if "." not in Path(name).name:
-            ET.SubElement(root, "Override", {"PartName": f"/{name}", "ContentType": "text/plain"})
+            kind = "application/octet-stream" if name.endswith("/bang-vm") else "text/plain"
+            ET.SubElement(root, "Override", {"PartName": f"/{name}", "ContentType": kind})
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
 
@@ -106,7 +112,8 @@ def generated_files(bang_root, grammar):
     for name, data in source_files.items():
         digest.update(name.encode() + b"\0" + data)
 
-    descriptions = json.loads((ROOT / "tools/builtin-descriptions.json").read_text(encoding="utf-8"))
+    docs = ROOT / "tools/builtin-descriptions.json"
+    descriptions = json.loads(docs.read_text(encoding="utf-8"))
     builtins = {
         name: dict(asdict(spec), description=descriptions.get(name, f"Bang builtin {name}."))
         for name, spec in SPECS.items()
@@ -128,14 +135,32 @@ def generated_files(bang_root, grammar):
     return source_files
 
 
+def target_for_binary(data):
+    if data.startswith(b"\x7fELF") and data[4:6] == b"\x02\x01":
+        if struct.unpack_from("<H", data, 18)[0] == 62:
+            return "linux-x64"
+    if data.startswith(b"MZ"):
+        offset = struct.unpack_from("<I", data, 0x3C)[0]
+        if data[offset:offset + 4] == b"PE\0\0":
+            if struct.unpack_from("<H", data, offset + 4)[0] == 0x8664:
+                return "win32-x64"
+    if data.startswith(b"\xcf\xfa\xed\xfe") and struct.unpack_from("<I", data, 4)[0] == 0x100000C:
+        return "darwin-arm64"
+    return None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--bang-root", type=Path, default=ROOT.parent, help="Bang repository root")
     parser.add_argument("--out", type=Path, default=ROOT / "dist", help="Output directory")
     parser.add_argument("--stage", type=Path, help="Also write an unpacked extension for testing")
+    parser.add_argument("--native", type=Path, help="Include a built Bang VM")
+    parser.add_argument("--target", choices=("linux-x64", "win32-x64", "darwin-arm64"))
     parser.add_argument("--source", action="store_true", help="Also write the extension source zip")
     args = parser.parse_args()
 
+    if bool(args.native) != bool(args.target):
+        parser.error("--native and --target must be provided together")
     bang_root = args.bang_root.resolve()
     if not (bang_root / "bang/builtin_specs.py").is_file():
         parser.error("set --bang-root to a Bang-PL checkout")
@@ -147,21 +172,37 @@ def main():
                 source[path.relative_to(ROOT).as_posix()] = path.read_bytes()
     grammar = json.loads(source["syntaxes/bang.tmLanguage.json"])
 
-    files = {name: data for name, data in source.items() if not name.startswith(("tools/", "test/"))}
+    files = {
+        name: data for name, data in source.items() if not name.startswith(("tools/", "test/"))
+    }
     source[".gitignore"] = (ROOT / ".gitignore").read_bytes()
     files.update(generated_files(bang_root, grammar))
+    executable = None
+    if args.native:
+        data = args.native.read_bytes()
+        try:
+            detected = target_for_binary(data)
+        except struct.error:
+            detected = None
+        if detected != args.target:
+            parser.error("VM binary does not match the requested target")
+        executable = "runtime/bang-vm.exe" if args.target == "win32-x64" else "runtime/bang-vm"
+        files[executable] = data
     if args.stage:
         for name, data in files.items():
             path = args.stage / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
+            if name == executable:
+                path.chmod(0o755)
 
     package = {f"extension/{name}": data for name, data in files.items()}
-    package["extension.vsixmanifest"] = manifest_xml(manifest)
+    package["extension.vsixmanifest"] = manifest_xml(manifest, args.target)
     package["[Content_Types].xml"] = content_types_xml(package)
     stem = f'{manifest["name"]}-{manifest["version"]}'
-    write_archive(args.out / f"{stem}.vsix", package)
-    print(args.out / f"{stem}.vsix")
+    name = f"{stem}-{args.target}.vsix" if args.target else f"{stem}.vsix"
+    write_archive(args.out / name, package, {f"extension/{executable}"} if executable else ())
+    print(args.out / name)
     if args.source:
         write_archive(args.out / f"{stem}-source.zip", {
             f"bang-vscode/{name}": data for name, data in source.items()

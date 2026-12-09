@@ -6,7 +6,7 @@ const language = require("./language");
 const runtime = require("./runtime");
 
 const selector = {language: "bang"};
-const pythonTip = "Install Python 3.10+ or set bang.pythonPath to its executable.";
+const pythonTip = "Install the Bang VSIX for your platform or configure a Python 3.10+ fallback.";
 const callableKinds = {function: vscode.SymbolKind.Function, record: vscode.SymbolKind.Struct};
 const keywordHints = new Map([
     ["edit", "Stage changes to one or more targets. Use preview{plan} to inspect the result and apply{plan} to commit it."],
@@ -235,6 +235,7 @@ function activate(context) {
     const cache = new Map();
     const checks = new Map();
     const pythonCache = new Map();
+    const nativeCache = new Map();
 
     function modelFor(document) {
         const key = document.uri.toString();
@@ -269,6 +270,22 @@ function activate(context) {
         return pythonCache.get(key);
     }
 
+    function vmFor(document) {
+        const trusted = vscode.workspace.isTrusted;
+        const configured = trusted ? configuration(document).get("executablePath", "") : "";
+        return runtime.nativeExecutable(configured, folderFor(document));
+    }
+
+    function projectFor(document) {
+        return document.isUntitled || !["file", "vscode-remote"].includes(document.uri.scheme) ? undefined
+            : runtime.projectFor(document.uri.fsPath, workspaceFolder(document)?.uri.fsPath);
+    }
+
+    function nativeHelp(vm) {
+        if (!nativeCache.has(vm)) nativeCache.set(vm, runtime.nativeHelp(vm));
+        return nativeCache.get(vm);
+    }
+
     function cancel(key) {
         const job = checks.get(key);
         if (!job) return;
@@ -292,18 +309,45 @@ function activate(context) {
         checks.set(key, job);
         const current = () => checks.get(key) === job && document.version === job.version && !document.isClosed;
         try {
-            const python = await pythonFor(document);
+            const vm = vmFor(document);
+            const help = await nativeHelp(vm);
+            const native = help.includes("--diagnostics-json");
             if (!current()) return;
-            if (!python) {
-                showChecker("Bang checker unavailable", pythonTip, vscode.LanguageStatusSeverity.Warning,
-                    {command: "workbench.action.openSettings", title: "Configure Python", arguments: ["bang.pythonPath"]});
-                if (request) vscode.window.showErrorMessage(pythonTip);
-                return;
+            const project = projectFor(document);
+            const imports = modelFor(document).imports.length > 0;
+            const supportsImports = help.includes("--import-root");
+            let errors;
+            if (native && (!imports || supportsImports)) {
+                const file = document.isUntitled ? path.join(folderFor(document) ?? __dirname, "untitled.bang")
+                    : document.uri.fsPath;
+                const boundary = supportsImports && !vscode.workspace.isTrusted
+                    ? folderFor(document) ?? path.dirname(file) : undefined;
+                errors = await runtime.checkNative(vm, file, document.getText(), project,
+                    job.controller.signal, boundary);
+            } else {
+                const python = project || imports ? undefined : await pythonFor(document);
+                if (!current()) return;
+                if (!python) {
+                    const tip = imports ? "Source imports require the Bang 0.2.1 native VM."
+                        : project ? "Bang projects require the Bang 0.2 native VM." : pythonTip;
+                    showChecker("Bang checker unavailable", tip, vscode.LanguageStatusSeverity.Warning,
+                        {command: "workbench.action.openSettings", title: "Configure Bang",
+                            arguments: ["bang.executablePath"]});
+                    if (request) vscode.window.showErrorMessage(tip);
+                    return;
+                }
+                errors = await runtime.checkBuffer(python, document.getText(), job.controller.signal);
             }
-            const errors = await runtime.checkBuffer(python, document.getText(), job.controller.signal);
             if (!current()) return;
-            diagnostics.set(document.uri, errors.map(entry => diagnosticFor(document, entry)));
-            showChecker("Bang", "Bang reference checker ready");
+            diagnostics.set(document.uri, errors.map(entry => {
+                if (!entry.file || document.isUntitled || runtime.sameFile(entry.file, document.uri.fsPath)) {
+                    return diagnosticFor(document, entry);
+                }
+                const location = entry.file + ":" + entry.line;
+                return diagnosticFor(document, {...entry, line: 1, start: 1, end: 2,
+                    message: location + " " + entry.message});
+            }));
+            showChecker("Bang", native ? "Native Bang checker ready" : "Bang reference checker ready");
             if (request && errors.length === 0) vscode.window.setStatusBarMessage("Bang check passed", 3000);
             if (request && errors.length) void vscode.commands.executeCommand("workbench.actions.view.problems");
         } catch (error) {
@@ -334,7 +378,7 @@ function activate(context) {
         vscode.window.showInformationMessage("Open a .bang file first.");
     }
 
-    async function runFile() {
+    async function runFile(testProject = false) {
         let document = activeBang();
         if (!document) return;
         if (!vscode.workspace.isTrusted) {
@@ -351,11 +395,31 @@ function activate(context) {
 
         const file = document.uri.fsPath;
         const folder = workspaceFolder(document);
-        const cwd = folder?.uri.fsPath ?? path.dirname(file);
-        const vm = runtime.locateExecutable(configuration(document).get("executablePath", ""), cwd);
+        const project = projectFor(document);
+        const cwd = project ? path.dirname(project) : folder?.uri.fsPath ?? path.dirname(file);
+        if (testProject && !project) {
+            vscode.window.showInformationMessage("Open a file declared in bang.json to test its project.");
+            return;
+        }
+        const vm = vmFor(document);
+        const help = await nativeHelp(vm);
+        const modern = help.includes("--diagnostics-json");
+        const imports = modelFor(document).imports.length > 0;
+        if (imports && !help.includes("--import-root")) {
+            vscode.window.showErrorMessage("Source imports require the Bang 0.2.1 native VM.");
+            return;
+        }
+        if (project && !modern) {
+            vscode.window.showErrorMessage("Bang projects require the Bang 0.2 native VM.");
+            return;
+        }
+        if ((project || imports) && !await vscode.workspace.saveAll()) return;
         let command;
         if (vm) {
-            command = {executable: vm, args: [file]};
+            const args = project ? ["--project", project] : [file];
+            if (testProject) args.push("--test");
+            if (modern) args.push("--editor-diagnostics");
+            command = {executable: vm, args};
         } else {
             const python = await pythonFor(document);
             if (!python) {
@@ -365,8 +429,9 @@ function activate(context) {
             command = runtime.runCommand(python, file);
         }
         const execution = new vscode.ProcessExecution(command.executable, command.args, {cwd});
+        const name = testProject ? "Test project" : project ? "Run project" : "Run " + path.basename(file);
         const task = new vscode.Task({type: "bang", file}, folder ?? vscode.TaskScope.Global,
-            "Run " + path.basename(file), "Bang", execution, vm ? [] : ["$bang"]);
+            name, "Bang", execution, modern || !vm ? ["$bang"] : []);
         task.presentationOptions = {
             reveal: vscode.TaskRevealKind.Always, panel: vscode.TaskPanelKind.Dedicated,
             focus: true, clear: true,
@@ -422,13 +487,13 @@ function activate(context) {
         vscode.languages.registerRenameProvider(selector, {
             prepareRename(document, position) {
                 const token = symbolAt(modelFor(document), document.offsetAt(position));
-                if (!token?.binding) return undefined;
+                if (!token?.binding || token.binding.implicitImport) return undefined;
                 return {range: tokenRange(document, token), placeholder: token.value};
             },
             provideRenameEdits(document, position, name) {
                 const model = modelFor(document);
                 const binding = symbolAt(model, document.offsetAt(position))?.binding;
-                if (!binding || name === binding.name) return undefined;
+                if (!binding || binding.implicitImport || name === binding.name) return undefined;
                 if (!/^[\p{L}_][\p{L}\p{N}_]*$/u.test(name) || language.keywords.has(name)) {
                     throw new Error("Enter a valid Bang identifier.");
                 }
@@ -444,6 +509,20 @@ function activate(context) {
         }),
         vscode.languages.registerDocumentSymbolProvider(selector, {
             provideDocumentSymbols: document => documentSymbols(document, modelFor(document)),
+        }),
+        vscode.languages.registerDocumentLinkProvider(selector, {
+            provideDocumentLinks(document) {
+                if (!["file", "vscode-remote"].includes(document.uri.scheme)) return [];
+                const links = [];
+                for (const item of modelFor(document).imports) {
+                    if (!item.path || path.isAbsolute(item.path) || path.extname(item.path) !== ".bang") continue;
+                    const target = vscode.Uri.file(path.resolve(path.dirname(document.uri.fsPath), item.path));
+                    const uri = document.uri.scheme === "file" ? target : document.uri.with({path: target.path});
+                    const range = offsetRange(document, item.token.start + 1, item.token.end - 1);
+                    links.push(new vscode.DocumentLink(range, uri));
+                }
+                return links;
+            },
         }),
         vscode.languages.registerFoldingRangeProvider(selector, {
             provideFoldingRanges(document) {
@@ -471,17 +550,25 @@ function activate(context) {
                 return context.diagnostics.map(diagnostic => optionFix(document, model, diagnostic)).filter(Boolean);
             },
         }, {providedCodeActionKinds: [vscode.CodeActionKind.QuickFix]}),
-        vscode.commands.registerCommand("bang.runFile", runFile),
+        vscode.commands.registerCommand("bang.runFile", () => runFile()),
+        vscode.commands.registerCommand("bang.testProject", () => runFile(true)),
         vscode.commands.registerCommand("bang.checkFile", () => {
             const document = activeBang();
             if (document) {
                 pythonCache.clear();
+                nativeCache.clear();
                 return check(document, true);
             }
         }),
         vscode.workspace.onDidOpenTextDocument(schedule),
         vscode.workspace.onDidChangeTextDocument(event => {
             if (event.contentChanges.length) schedule(event.document);
+        }),
+        vscode.workspace.onDidSaveTextDocument(saved => {
+            if (saved.languageId !== "bang") return;
+            for (const document of vscode.workspace.textDocuments)
+                if (document !== saved && document.languageId === "bang" && modelFor(document).imports.length)
+                    schedule(document);
         }),
         vscode.workspace.onDidCloseTextDocument(document => {
             const key = document.uri.toString();
@@ -492,10 +579,12 @@ function activate(context) {
         vscode.workspace.onDidChangeConfiguration(event => {
             if (!event.affectsConfiguration("bang")) return;
             pythonCache.clear();
+            nativeCache.clear();
             vscode.workspace.textDocuments.forEach(schedule);
         }),
         vscode.workspace.onDidGrantWorkspaceTrust(() => {
             pythonCache.clear();
+            nativeCache.clear();
             vscode.workspace.textDocuments.forEach(schedule);
         }),
         {dispose() { for (const key of checks.keys()) cancel(key); }},

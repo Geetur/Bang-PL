@@ -1,0 +1,88 @@
+name: Bang preview packages
+on:
+  workflow_dispatch:
+  push:
+    tags: ["bang-v*"]
+  pull_request:
+    paths:
+      - "bang/**"
+      - "bang-cpp/**"
+      - "bang-project/**"
+      - "bang-vscode/**"
+      - "examples/grid-project/**"
+      - ".github/workflows/bang-preview.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            target: linux-x64
+            binary: bang-vm
+          - runner: windows-2022
+            target: win32-x64
+            binary: bang-vm.exe
+          - runner: macos-15
+            target: darwin-arm64
+            binary: bang-vm
+    runs-on: ${{ matrix.runner }}
+    env:
+      BANG_TARGET: ${{ matrix.target }}
+      BANG_BINARY: ${{ matrix.binary }}
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - name: Install build headers on Linux
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libboost-dev
+      - name: Configure Linux build
+        if: runner.os == 'Linux'
+        run: cmake -S bang-cpp -B build/native -DCMAKE_BUILD_TYPE=Release -DBANG_PORTABLE=ON
+      - name: Configure macOS build
+        if: runner.os == 'macOS'
+        run: |
+          brew install boost gcc@15
+          cmake -S bang-cpp -B build/native -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_COMPILER=g++-15 -DBANG_PORTABLE=ON \
+            -DCMAKE_PREFIX_PATH="$(brew --prefix boost)"
+      - name: Configure Windows build
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          vcpkg install boost-multiprecision:x64-windows-static
+          cmake -S bang-cpp -B build/native -A x64 -DBANG_PORTABLE=ON "-DCMAKE_TOOLCHAIN_FILE=$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" -DVCPKG_TARGET_TRIPLET=x64-windows-static
+      - name: Build and stage the native VM
+        run: |
+          cmake --build build/native --config Release --parallel 2
+          cmake --install build/native --config Release --prefix build/portable
+      - name: Run project, dependency, and native checker smoke tests
+        run: python bang-project/tools/check_release.py --vm "build/portable/bin/${{ matrix.binary }}"
+      - name: Verify the editor providers
+        shell: pwsh
+        run: |
+          python bang-vscode/tools/package.py --stage bang-vscode/dist/extension
+          $env:BANG_TEST_VM = (Resolve-Path "build/portable/bin/$env:BANG_BINARY").Path
+          node --test bang-vscode/test/editor.test.js
+      - name: Package prebuilt downloads
+        run: python bang-project/tools/package_release.py --vm "build/portable/bin/${{ matrix.binary }}" --target "${{ matrix.target }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bang-${{ matrix.target }}
+          path: |
+            dist/*.zip
+            dist/*.vsix
+            dist/SHA256SUMS-*.txt
+          if-no-files-found: error

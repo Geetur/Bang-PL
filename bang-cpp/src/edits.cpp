@@ -1,3 +1,4 @@
+#include "edit_profile.hpp"
 #include "edits.hpp"
 #include <numeric>
 
@@ -699,6 +700,10 @@ namespace bang {
     }
     void VM::stage_begin(int descriptor, Span span) {
         if (context)fail("nested edit staging is not allowed; use 'edit previous'", span);
+        if (edit_profile) {
+            edit_profile->in_stage = true;
+            edit_profile->stage = EditProfile::Clock::now();
+        }
         trace("edit.begin", span);
         auto ctx = std::make_unique<Context>(this);
         auto&f = frames[depth-1];
@@ -834,6 +839,9 @@ namespace bang {
         ctx.reads.insert(ctx.bindings.begin(), ctx.bindings.end());
     }
     void VM::stage_finish(Span span) {
+        struct FinishProfile {
+            ~FinishProfile() { if (edit_profile) edit_profile->finish_stage(); }
+        } finish_profile;
         if (!context)throw std::runtime_error("edit completion outside an active region");
         auto&ctx = *context;
         std::unordered_map<Obj*, Obj*>memo = ctx.reverse;
@@ -969,6 +977,7 @@ namespace bang {
         trace("edit.ready", span, std::to_string(plan->writes.size())+" writes");
     }
     bool VM::capture_failure(const Failure&failure) {
+        if (edit_profile) edit_profile->finish_stage();
         if (!context)return false;
         auto saved = std::move(context);
         while (depth>saved->frame_depth) {
@@ -1555,13 +1564,21 @@ namespace bang {
     }
     Value VM::edit_builtin(const std::string&name, const Bound&bound, Span span) {
         if (name == "undo") {
+            EditTimer timer(EditPhase::Undo);
             Value v = bound.get("input");
             if (v.tag != Tag::Receipt)fail("undo expects a successful application receipt: apply{change}.receipt", span);
             return Value::object(apply(*this, inverse(*this, v.as<Receipt>()->plan), span));
         }
         auto*change = require_edit(*this, bound.get("input"), span);
-        if (name == "apply")return Value::object(apply(*this, change, span));
-        if (name == "preview")return change->error?Value::object(change->error):preview(*this, plain_truth(bound.get("before"))?change->before:change->after, change->roots);
+        if (name == "apply") {
+            EditTimer timer(EditPhase::Apply);
+            return Value::object(apply(*this, change, span));
+        }
+        if (name == "preview") {
+            EditTimer timer(EditPhase::Preview);
+            return change->error ? Value::object(change->error)
+                : preview(*this, plain_truth(bound.get("before")) ? change->before : change->after, change->roots);
+        }
         if (name == "changes")return change_values(*this, *change);
         if (name == "inverse")return Value::object(inverse(*this, change));
         if (name == "compose")return Value::object(combined(*this, change, require_edit(*this, bound.get("other"), span), span, true));

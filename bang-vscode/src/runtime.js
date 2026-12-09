@@ -1,11 +1,13 @@
 "use strict";
 
 const {execFile} = require("node:child_process");
-const {existsSync} = require("node:fs");
+const {existsSync, readFileSync} = require("node:fs");
 const {homedir} = require("node:os");
 const path = require("node:path");
 
 const bridge = path.join(__dirname, "bridge.py");
+const bundled = path.join(__dirname, "..", "runtime",
+    process.platform === "win32" ? "bang-vm.exe" : "bang-vm");
 const pythonFlags = ["-I", "-B", "-X", "utf8"];
 const processOptions = {
     cwd: __dirname,
@@ -25,10 +27,10 @@ function locateExecutable(value, folder) {
     return executable;
 }
 
-function execute(command, args, options, input) {
+function execute(command, args, options, input, expectedErrors = []) {
     return new Promise((resolve, reject) => {
         const child = execFile(command, args, {...processOptions, ...options}, (error, output) => {
-            if (error) reject(error);
+            if (error && !expectedErrors.includes(error.code)) reject(error);
             else resolve(output);
         });
         child.stdin.on("error", () => {}); // The child may exit while a cancelled buffer is being sent.
@@ -68,4 +70,58 @@ function runCommand(python, file) {
     return {executable: python, args: [...pythonFlags, bridge, "run", file]};
 }
 
-module.exports = {checkBuffer, findPython, locateExecutable, runCommand};
+function nativeExecutable(configured, folder) {
+    return locateExecutable(configured, folder) || (existsSync(bundled) ? bundled : "");
+}
+
+async function nativeHelp(executable) {
+    if (!executable) return "";
+    try {
+        return await execute(executable, ["--help"], {timeout: 2500});
+    } catch {
+        return "";
+    }
+}
+
+async function supportsNativeCheck(executable) {
+    return (await nativeHelp(executable)).includes("--diagnostics-json");
+}
+
+function sameFile(first, second) {
+    const normalize = value => process.platform === "win32"
+        ? path.resolve(value).toLowerCase() : path.resolve(value);
+    return normalize(first) === normalize(second);
+}
+
+function projectFor(file, workspace) {
+    if (!path.isAbsolute(file)) return;
+    for (let dir = path.dirname(file); ; dir = path.dirname(dir)) {
+        const manifest = path.join(dir, "bang.json");
+        if (existsSync(manifest)) {
+            try {
+                const project = JSON.parse(readFileSync(manifest, "utf8"));
+                const files = [project.entry, ...(project.tests ?? []),
+                    ...Object.values(project.modules ?? {}).map(module => module.file)];
+                if (files.some(name => typeof name === "string" && sameFile(path.resolve(dir, name), file))) {
+                    return manifest;
+                }
+            } catch {
+                // The native compiler will report the manifest error.
+                return manifest;
+            }
+        }
+        if (path.dirname(dir) === dir || (workspace && sameFile(dir, workspace))) return;
+    }
+}
+
+function checkNative(executable, file, source, project, signal, importRoot) {
+    const args = ["--check", "--stdin", "--diagnostics-json", file];
+    if (project) args.push("--project", project);
+    else if (importRoot) args.push("--import-root", importRoot);
+    return execute(executable, args, {signal}, source, [1, 2, 3]).then(JSON.parse);
+}
+
+module.exports = {
+    checkBuffer, checkNative, findPython, locateExecutable, nativeExecutable, nativeHelp,
+    projectFor, runCommand, sameFile, supportsNativeCheck,
+};

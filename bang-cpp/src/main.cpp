@@ -1,9 +1,15 @@
 #include "edits.hpp"
 #include "frontend.hpp"
+#include "edit_profile.hpp"
+#include "project.hpp"
 #include <cerrno>
 #include <csignal>
 #include <cstring>
 #include <iterator>
+#ifdef _WIN32
+#include <fcntl.h>
+#include <io.h>
+#endif
 
 namespace bang {
 void VM::write_observation(const std::filesystem::path&path){
@@ -36,6 +42,51 @@ void VM::write_observation(const std::filesystem::path&path){
 namespace {
 volatile std::sig_atomic_t interrupted=0;
 void stop_execution(int) { interrupted=1; }
+
+std::string read_buffer() {
+#ifdef _WIN32
+    _setmode(_fileno(stdin), _O_BINARY);
+#endif
+    return {std::istreambuf_iterator<char>(std::cin), {}};
+}
+
+int editor_column(std::string_view text, bang::Span span) {
+    for (int row = 1; row < span.row; ++row) {
+        auto next = text.find('\n');
+        if (next == text.npos) return 1;
+        text.remove_prefix(next + 1);
+    }
+    int character = 1, column = 1;
+    for (uint8_t byte : text) {
+        if (byte == '\n') break;
+        if ((byte & 0xc0) == 0x80) continue;
+        if (character++ >= span.start) break;
+        column += byte >= 0xf0 && byte <= 0xf4 ? 2 : 1;
+    }
+    return column;
+}
+
+void report_error(const bang::SourceFile& source, const bang::SourceFailure& error,
+                  bool diagnostics_json, bool editor_diagnostics) {
+    using bang::Json;
+    if (diagnostics_json) {
+        const auto span = error.span;
+        std::cout << Json(Json::Array{Json::Object{
+            {"file", bang::path_utf8(source.path)}, {"kind", error.category},
+            {"message", error.message}, {"line", span.row}, {"start", span.start},
+            {"end", error.single_column ? span.start + 1 : span.end},
+        }}).dump() << '\n';
+        return;
+    }
+    if (editor_diagnostics) {
+        auto message = error.message;
+        std::replace(message.begin(), message.end(), '\n', ' ');
+        std::replace(message.begin(), message.end(), '\r', ' ');
+        std::cerr << bang::path_utf8(source.path) << ':' << error.span.row << ':'
+            << editor_column(source.text, error.span) << ": BANG ERROR " << message << '\n';
+    }
+    std::cerr << bang::render_source_error(source.text, error) << '\n';
+}
 int run_cli(const std::vector<std::string>& args) {
     using namespace bang;
     std::ios::sync_with_stdio(false);
@@ -43,7 +94,11 @@ int run_cli(const std::vector<std::string>& args) {
     VM vm;
     vm.interrupt_flag=&interrupted;
     std::signal(SIGINT, stop_execution);
-    std::string input, source, observation, output;
+    std::string input, source, observation, output, project_path, import_root;
+    std::optional<ProjectSource> linked_source;
+    bool check_only = false, stdin_source = false, diagnostics_json = false, editor_diagnostics = false;
+    bool project_tests = false, write_lock = false, profile_edits = false;
+    EditProfile profile;
     bool bytecode = false, disassemble = false, stats = false, check = true;
     bool tokens = false, ast = false;
     try {
@@ -68,6 +123,15 @@ int run_cli(const std::vector<std::string>& args) {
                     set_input(path);
                 }
             } else if (arg == "--compile") output = argument(i);
+            else if (arg == "--project") project_path = argument(i);
+            else if (arg == "--import-root") import_root = argument(i);
+            else if (arg == "--test") project_tests = true;
+            else if (arg == "--lock") write_lock = true;
+            else if (arg == "--check") check_only = true;
+            else if (arg == "--stdin") stdin_source = true;
+            else if (arg == "--diagnostics-json") diagnostics_json = true;
+            else if (arg == "--editor-diagnostics") editor_diagnostics = true;
+            else if (arg == "--edit-stats") profile_edits = true;
             else if (arg == "--no-fs") vm.allow_fs = false;
             else if (arg == "--trace") vm.trace_enabled = true;
             else if (arg == "--tokens") tokens = true;
@@ -87,35 +151,131 @@ int run_cli(const std::vector<std::string>& args) {
                 if (vm.max_depth < 1 || end != value.size())
                     throw std::runtime_error("--max-call-depth must be a positive integer");
             } else if (arg == "--version") {
-                std::cout << "Bang native bytecode VM 0.1.0 (C++23, module ABI 1)\n";
+                std::cout << "Bang native bytecode VM 0.2.1 (C++23, bytecode ABI 1)\n";
                 return 0;
             } else if (arg == "--help" || arg == "-h") {
                 std::cout << "Usage: bang-vm program.bang [--no-fs] [--trace] [--max-call-depth N] [--no-regions] [--stats]\n"
                              "       bang-vm program.bang --compile program.bbc\n"
                              "       bang-vm --bytecode program.bbc\n"
-                             "       bang-vm --disassemble program.bbc\n";
+                             "       bang-vm --disassemble program.bbc\n"
+                             "       bang-vm --check [--stdin] [--diagnostics-json] program.bang\n"
+                             "       bang-vm --project DIR [--check | --test | --lock]\n"
+                             "       bang-vm --project DIR --check [--stdin] [--diagnostics-json] file.bang\n"
+                             "       bang-vm program.bang --edit-stats\n"
+                             "       bang-vm --check --import-root DIR program.bang\n";
                 return 0;
             } else if (arg == "--") set_input(argument(i));
             else if (arg.starts_with('-')) throw std::runtime_error("unknown option: " + arg);
             else set_input(arg);
+        }
+        if ((stdin_source || diagnostics_json) && !check_only)
+            throw std::runtime_error("--stdin and --diagnostics-json require --check");
+        if (check_only && (!check || disassemble || tokens || ast || !output.empty() || bytecode))
+            throw std::runtime_error("--check is a source-only check");
+        if (stdin_source && input.empty()) throw std::runtime_error("--stdin requires a source path");
+        if ((project_tests || write_lock) && project_path.empty())
+            throw std::runtime_error("--test and --lock require --project");
+        if ((project_tests || write_lock) && (check_only || !input.empty() || profile_edits))
+            throw std::runtime_error("--test and --lock select the project files themselves");
+        if (project_tests && write_lock) throw std::runtime_error("choose --test or --lock");
+        if (!project_path.empty()) {
+            if (bytecode || disassemble || !output.empty() || !observation.empty() || tokens || ast || !check)
+                throw std::runtime_error("project mode expects Bang source");
+            const auto requested = input.empty() ? std::filesystem::path{}
+                : std::filesystem::weakly_canonical(std::filesystem::absolute(std::filesystem::u8path(input)));
+            const std::optional<SourceFile> buffer = stdin_source
+                ? std::optional<SourceFile>{{requested, read_buffer()}} : std::nullopt;
+            Project project(std::filesystem::u8path(project_path), !write_lock);
+            if (write_lock) {
+                project.write_lock();
+                std::cout << "Wrote " << path_utf8(project.root / "bang.lock") << '\n';
+                return 0;
+            }
+            if (!check_only) std::filesystem::current_path(project.root);
+            auto execute = [&](const std::filesystem::path& target) -> int {
+                ProjectSource program;
+                try {
+                    program = project.link(target, buffer ? &*buffer : nullptr);
+                    auto module = compile_source(program.text);
+                    if (check_only) {
+                        if (diagnostics_json) std::cout << "[]\n";
+                        return 0;
+                    }
+                    VM instance;
+                    instance.interrupt_flag = vm.interrupt_flag;
+                    instance.allow_fs = vm.allow_fs;
+                    instance.trace_enabled = vm.trace_enabled;
+                    instance.gc_stress = vm.gc_stress;
+                    instance.specialize_regions = vm.specialize_regions;
+                    instance.max_depth = vm.max_depth;
+                    instance.load(module);
+                    instance.run();
+                    return 0;
+                } catch (const LocatedSourceFailure& error) {
+                    report_error(error.file, error, diagnostics_json, true);
+                    return error.status;
+                } catch (const SourceFailure& error) {
+                    auto [file, span] = program.locate(error.span);
+                    report_error(file, SourceFailure(error.category, error.message, span, error.status,
+                        error.single_column), diagnostics_json, true);
+                    return error.status;
+                } catch (const Failure& error) {
+                    auto [file, span] = program.locate(error.span);
+                    report_error(file, SourceFailure("EvaluatorError", error.message, span, 4), false, true);
+                    return 4;
+                }
+            };
+            if (project_tests) {
+                if (project.tests.empty()) throw std::runtime_error("bang.json declares no tests");
+                size_t passed = 0;
+                for (const auto& test : project.tests) {
+                    const int status = execute(test);
+                    if (status == 0) ++passed;
+                    std::cout << (status == 0 ? "PASS " : "FAIL ")
+                        << path_utf8(test.lexically_relative(project.root)) << '\n';
+                }
+                std::cout << passed << '/' << project.tests.size() << " test files passed\n";
+                return passed == project.tests.size() ? 0 : 1;
+            }
+            if (!requested.empty() && !check_only)
+                throw std::runtime_error("select a project source file with --check");
+            if (profile_edits) edit_profile = &profile;
+            const int status = execute(requested.empty() ? project.entry : requested);
+            edit_profile = nullptr;
+            if (profile_edits && status == 0) profile.report(std::cerr);
+            return status;
         }
         if (input.empty()) throw std::runtime_error("a Bang source file or bytecode module is required");
         const auto path = std::filesystem::u8path(input);
         auto started = std::chrono::steady_clock::now();
         if (bytecode) vm.load(path);
         else {
-            errno = 0;
-            std::error_code ec;
-            bool directory = std::filesystem::is_directory(path, ec);
-            std::ifstream file(path, std::ios::binary);
-            if (directory || !file) {
-                int error = directory ? EISDIR : errno;
-                std::cerr << "[FileError] [Errno " << error << "] "
-                          << std::strerror(error) << ": " << py_quote(input) << '\n';
-                return 1;
+            if (stdin_source) source = read_buffer();
+            else {
+                errno = 0;
+                std::error_code ec;
+                bool directory = std::filesystem::is_directory(path, ec);
+                std::ifstream file(path, std::ios::binary);
+                if (directory || !file) {
+                    int error = directory ? EISDIR : errno;
+                    auto message = std::string("[Errno ") + std::to_string(error) + "] "
+                        + std::strerror(error) + ": " + py_quote(input);
+                    if (diagnostics_json) {
+                        report_error({path, {}}, SourceFailure("FileError", message, {1, 1, 2}, 1), true, false);
+                    } else std::cerr << "[FileError] " << message << '\n';
+                    return 1;
+                }
+                source.assign(std::istreambuf_iterator<char>(file), {});
             }
-            source.assign(std::istreambuf_iterator<char>(file), {});
-            auto module = compile_source(source, check, tokens ? &std::cout : nullptr, ast ? &std::cout : nullptr);
+            const auto boundary = import_root.empty() ? std::filesystem::path{}
+                : std::filesystem::weakly_canonical(std::filesystem::absolute(std::filesystem::u8path(import_root)));
+            linked_source = link_imports(path, source, boundary);
+            auto module = compile_source(linked_source ? linked_source->text : source, check,
+                tokens ? &std::cout : nullptr, ast ? &std::cout : nullptr);
+            if (check_only) {
+                if (diagnostics_json) std::cout << "[]\n";
+                return 0;
+            }
             if (!output.empty()) {
                 save_bytecode(module, std::filesystem::u8path(output));
                 return 0;
@@ -127,7 +287,9 @@ int run_cli(const std::vector<std::string>& args) {
             return 0;
         }
         auto loaded = std::chrono::steady_clock::now();
+        if (profile_edits) edit_profile = &profile;
         vm.run();
+        edit_profile = nullptr;
         auto finished = std::chrono::steady_clock::now();
         if (!observation.empty()) vm.write_observation(std::filesystem::u8path(observation));
         if (stats) {
@@ -143,27 +305,58 @@ int run_cli(const std::vector<std::string>& args) {
                       << ",\"run_ns\":" << duration_cast<nanoseconds>(finished - loaded).count()
                       << "}\n";
         }
+        if (profile_edits) profile.report(std::cerr);
         return 0;
     } catch (const Interrupted& error) {
+        edit_profile = nullptr;
         if (!observation.empty() && !vm.frames.empty())
             vm.write_observation(std::filesystem::u8path(observation));
         std::cerr << "[NativeError] " << error.what() << '\n';
         return 130;
+    } catch (const LocatedSourceFailure& error) {
+        edit_profile = nullptr;
+        const bool dependency = !input.empty() && error.file.path !=
+            std::filesystem::weakly_canonical(std::filesystem::absolute(std::filesystem::u8path(input)));
+        report_error(error.file, error, diagnostics_json,
+            editor_diagnostics || dependency || !project_path.empty() || error.category == "ImportError");
+        return error.status;
     } catch (const SourceFailure& error) {
-        std::cerr << render_source_error(source, error) << '\n';
+        edit_profile = nullptr;
+        if (linked_source) {
+            auto [file, span] = linked_source->locate(error.span);
+            report_error(file, SourceFailure(error.category, error.message, span, error.status,
+                error.single_column), diagnostics_json, true);
+        } else report_error({std::filesystem::absolute(std::filesystem::u8path(input)), source}, error,
+                diagnostics_json, editor_diagnostics);
         return error.status;
     } catch (const Failure& error) {
-        std::cerr << vm.render(error) << '\n';
+        edit_profile = nullptr;
+        if (linked_source) {
+            auto [file, span] = linked_source->locate(error.span);
+            report_error(file, SourceFailure("EvaluatorError", error.message, span, 4), false, true);
+        } else if (editor_diagnostics && !bytecode)
+            report_error({std::filesystem::absolute(std::filesystem::u8path(input)), source},
+                SourceFailure("EvaluatorError", error.message, error.span, 4), false, true);
+        else std::cerr << vm.render(error) << '\n';
         if (!observation.empty()) {
             try { vm.write_observation(std::filesystem::u8path(observation)); }
             catch (const std::exception&) {}
         }
         return 4;
     } catch (const std::bad_alloc&) {
+        edit_profile = nullptr;
         std::cerr << "[NativeError] memory allocation failed\n";
         return 70;
     } catch (const std::exception& error) {
-        std::cerr << "[BytecodeError] " << error.what() << '\n';
+        edit_profile = nullptr;
+        if (diagnostics_json) {
+            const auto file = input.empty() ? project_path : input;
+            report_error({std::filesystem::u8path(file), {}},
+                SourceFailure("ProjectError", error.what(), {1, 1, 2}, 2), true, false);
+        } else {
+            std::cerr << (project_path.empty() ? "[BytecodeError] " : "[ProjectError] ")
+                << error.what() << '\n';
+        }
         return 2;
     }
 }
