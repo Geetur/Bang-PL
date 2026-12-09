@@ -1,7 +1,7 @@
 "use strict";
 
 const {execFile} = require("node:child_process");
-const {existsSync, readFileSync} = require("node:fs");
+const {existsSync, readFileSync, realpathSync} = require("node:fs");
 const {homedir} = require("node:os");
 const path = require("node:path");
 
@@ -87,10 +87,26 @@ async function supportsNativeCheck(executable) {
     return (await nativeHelp(executable)).includes("--diagnostics-json");
 }
 
+function resolvePathAlias(absolute) {
+    // Resolve aliases in the parent directory even for files that have never been saved.
+    let ancestor = absolute;
+    for (;;) {
+        try {
+            return path.resolve(realpathSync.native(ancestor), path.relative(ancestor, absolute));
+        } catch (error) {
+            const parent = path.dirname(ancestor);
+            if (error.code !== "ENOENT" || parent === ancestor) return absolute;
+            ancestor = parent;
+        }
+    }
+}
+
 function sameFile(first, second) {
-    const normalize = value => process.platform === "win32"
-        ? path.resolve(value).toLowerCase() : path.resolve(value);
-    return normalize(first) === normalize(second);
+    const normalize = value => process.platform === "win32" ? value.toLowerCase() : value;
+    const firstPath = path.resolve(first);
+    const secondPath = path.resolve(second);
+    return normalize(firstPath) === normalize(secondPath)
+        || normalize(resolvePathAlias(firstPath)) === normalize(resolvePathAlias(secondPath));
 }
 
 function projectFor(file, workspace) {

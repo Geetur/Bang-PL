@@ -291,7 +291,8 @@ test("checking is side-effect free and Run uses the configured interpreter or VM
         const manifest = require(path.join(stage, "package.json"));
         const matcher = manifest.contributes.problemMatchers[0].pattern.regexp;
         const match = new RegExp(matcher, "m").exec(failure.stderr);
-        assert.equal(match[1], file);
+        assert.ok(match, failure.stderr);
+        assert.equal(fs.realpathSync.native(match[1]), fs.realpathSync.native(file));
         assert.match(match[4], /triggered/);
 
         vscode.workspace.config.executablePath = path.join("build", "bang-vm");
@@ -314,8 +315,12 @@ test("checking is side-effect free and Run uses the configured interpreter or VM
 test("uses the native VM for unsaved project diagnostics and test tasks", {
     skip: !process.env.BANG_TEST_VM,
 }, async () => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bang native project "));
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), "bang native project "));
     try {
+        const physical = path.join(root, "project");
+        const dir = path.join(root, "project alias");
+        fs.mkdirSync(physical);
+        fs.symlinkSync(physical, dir, process.platform === "win32" ? "junction" : "dir");
         const file = path.join(dir, "main.bang");
         fs.writeFileSync(file, "print{math.value}");
         fs.writeFileSync(path.join(dir, "math.bang"), "value = 42");
@@ -336,6 +341,9 @@ test("uses the native VM for unsaved project diagnostics and test tasks", {
         const diagnostics = problems.get(doc.uri.toString());
         assert.equal(diagnostics[0].code, "SemanticError");
         assert.equal(diagnostics[0].range.start.character, doc.getText().indexOf("unknown"));
+        const unsaved = path.join(dir, "new", "buffer.bang");
+        assert.ok(runtime.sameFile(unsaved, path.join(physical, "new", "buffer.bang")));
+        assert.equal(runtime.sameFile(unsaved, path.join(physical, "new", "other.bang")), false);
         await commands.get("bang.testProject")();
         const task = seenTasks.at(-1);
         assert.equal(task.execution.command, vm);
@@ -345,7 +353,7 @@ test("uses the native VM for unsaved project diagnostics and test tasks", {
         assert.ok(processResult.stdout.includes("1/1 test files passed"));
     } finally {
         vscode.workspace.config = {};
-        fs.rmSync(dir, {recursive: true, force: true});
+        fs.rmSync(root, {recursive: true, force: true});
     }
 });
 
