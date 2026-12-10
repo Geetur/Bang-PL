@@ -8,6 +8,7 @@ from .lexing.lexer import Lexer, LexerError
 from .parsing.control_flow_parser import ControlFlowParser
 from .parsing.expression_parser import ExpressionParser, ParserError
 from .runtime.evaluator import Evaluator, EvaluatorError
+from .runtime.stdlib import ProgramExit
 from .semantic.semantic_analysis import SemanticAnalysis, SemanticError
 
 
@@ -19,6 +20,9 @@ def run_file(
     trace=False,
     no_fs=False,
     max_call_depth=None,
+    program_args=(),
+    allow_env=False,
+    allow_clock=False,
 ) -> int:
     try:
         lex = Lexer(path)
@@ -46,8 +50,13 @@ def run_file(
             allow_fs=not no_fs,
             max_call_depth=max_call_depth,
             trace=trace,
+            program_args=program_args,
+            allow_env=allow_env,
+            allow_clock=allow_clock,
         ).eval_program()
         return 0
+    except ProgramExit as stop:
+        return stop.code
     except OSError as e:
         print(f"[FileError] {e}", file=sys.stderr)
         return 1
@@ -78,12 +87,17 @@ def positive_integer(value):
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="bang", description="Bang language runner")
     p.add_argument("file", help="Path to a .bang file")
+    p.add_argument("program_args", nargs="*", help="Script arguments, preferably after --")
     p.add_argument("--tokens", action="store_true", help="Print tokens before running")
     p.add_argument("--ast", action="store_true", help="Print parsed block AST before running")
-    p.add_argument("--trace", action="store_true", help="Trace statements, calls, and edits to stderr")
+    p.add_argument(
+        "--trace", action="store_true", help="Trace statements, calls, and edits to stderr"
+    )
     p.add_argument(
         "--no-fs", action="store_true", help="Disable program file reads/writes; allow stdin"
     )
+    p.add_argument("--allow-env", action="store_true", help="Allow reading environment variables")
+    p.add_argument("--allow-clock", action="store_true", help="Allow reading the wall clock")
     p.add_argument(
         "--max-call-depth",
         type=positive_integer,
@@ -102,5 +116,8 @@ def main(argv: list[str] | None = None) -> None:
         trace=args.trace,
         no_fs=args.no_fs,
         max_call_depth=args.max_call_depth,
+        program_args=args.program_args,
+        allow_env=args.allow_env,
+        allow_clock=args.allow_clock,
     )
     sys.exit(code)

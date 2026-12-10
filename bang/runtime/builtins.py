@@ -19,6 +19,7 @@ from bang.runtime.evaluator_nodes import (
     RuntimeEditResult,
     format_value,
 )
+from bang.runtime.stdlib import Deque, Heap, StandardBuiltins
 
 ITERABLE_TYPES = (list, str, dict, set, frozenset)
 CALLABLE_TYPES = (RUN_TIME_FUNCTION, RUN_TIME_BUILTIN, RUN_TIME_DATACLASS)
@@ -63,9 +64,10 @@ def build_builtins(evaluator):
     return {name: RUN_TIME_BUILTIN(name, partial(library.invoke, name)) for name in SPECS}
 
 
-class BuiltinLibrary:
+class BuiltinLibrary(StandardBuiltins):
     def __init__(self, evaluator):
         self.evaluator = evaluator
+        self.random_state = 0
 
     def fail(self, message, metadata):
         self.evaluator._error(message, metadata)
@@ -73,7 +75,7 @@ class BuiltinLibrary:
     def invoke(self, name, bound, metadata):
         context = self.evaluator._edit_context
         if context is not None:
-            if name in ("print", "input", "read", "write", "apply", "undo"):
+            if SPECS[name].outside_edits:
                 self.fail(f"{name} is not allowed while staging an edit", metadata)
             if name == "conflicts" and "other" not in bound.values:
                 self.fail("current-state conflict queries must run outside edit staging", metadata)
@@ -125,6 +127,10 @@ class BuiltinLibrary:
 
     def do_len(self, bound, metadata):
         value = bound.values["input"]
+        if type(value) in (Heap, Deque) and "where" not in bound.values:
+            if self.evaluator._edit_context is not None:
+                self.fail("len on a heap or deque is not allowed while staging an edit", metadata)
+            return len(value.entries if type(value) is Heap else value.items)
         if type(value) in (RuntimeEdit, RuntimeEditReceipt):
             if "where" in bound.values:
                 self.fail("len where on edits requires changes{edit} as its input", metadata)

@@ -557,6 +557,8 @@ class RegressionTests(unittest.TestCase):
             'join{[],sep=0}', 'assert{true,message=0}', 'counts{[[]]}',
             'group_by{[]}', 'group_by{[],key=0}', 'read{1}', 'read{"x",lines=2}',
             'write{"x"}', 'write{1,path="unused"}', 'write{"x",path=1}',
+            'keys{[]}', 'values{"x"}', 'reverse{1}', 'flatten{1}', 'lower{2}',
+            'replace{"text",1,"x"}', 'parse_json{1}', 'split{"x",sep=1}', 'env{1}',
         )
         for code in cases:
             for analyze in (True,False):
@@ -564,7 +566,13 @@ class RegressionTests(unittest.TestCase):
                     with self.assertRaises(SemanticError if analyze else EvaluatorError):
                         compile_program(code,analyze=analyze).eval_program()
         for code in ('zip{[[1,2],[3]]}', 'group_by{[1],key=fn {x} return []}',
-                     'counts{[1],key=fn {x} return []}'):
+                     'counts{[1],key=fn {x} return []}', 'sqrt{-1}', 'round{1,digits=1.5}',
+                     'prod{[1,"x"]}', 'flatten{[],depth=-1}', 'split{"x",sep=""}',
+                     'a=[]; append{a,a}; flatten{a}', r'parse_json{"{\"a\": 1, \"a\": 2}"}',
+                     'parse_json{"01"}', 'parse_json{"1e400"}', 'env{"PATH"}', 'clock{}',
+                     r'parse_csv{"\"unterminated"}', 'stringify_csv{[1]}',
+                     'stringify_json{dict{1,"a"}}', 'a=[]; append{a,a}; stringify_json{a}',
+                     'heap_push{heap{[1]},"x"}', 'deque_pop{[]}', 'exit{-1}'):
             with self.subTest(code=code),self.assertRaises(EvaluatorError):
                 compile_program(code).eval_program()
         inputs={
@@ -605,6 +613,85 @@ class RegressionTests(unittest.TestCase):
             with self.subTest(call=call),self.assertRaises(EvaluatorError): evaluator.eval_program()
             self.assertEqual(evaluator.scope_stack[0]['n'][0],1)
             self.assertEqual((len(evaluator.scope_stack),evaluator.func_depth,evaluator.loop_depth),(1,0,0))
+
+    def test_scripting_collection_math_and_unicode_helpers(self):
+        self.assert_output(
+            'd=dict{"b",2,"a",1}; print{keys{d},values{d},reverse{"α😀x"}}; '
+            'print{unique{[[1],[1],true,1,2]},flatten{[[1,[2]],3]},'
+            'flatten{[[1,[2]],3],depth=2},first{[]},last{[],default=9}}; '
+            'print{first{"αb"},last{["x","y"]},prod{[]},prod{[3,4],initial=2},'
+            'prod{[9223372036854775808,2]}}; '
+            'print{round{2.5},round{-3.5},round{2.675,digits=2},round{-0.1,digits=0},'
+            'floor{-1.25},ceil{-1.25},sqrt{81},gcd{-18,24},pi{}>3.14}; '
+            'print{strip{"\u2003 x \u00a0"},strip{"_αxα_",chars="_α"},'
+            'replace{"abcabc","ab","!",count=1},replace{"α","",".",count=2}}; '
+            'print{lower{"ΟΣ Σ AΣ́ İ"},upper{"Straße"},startswith{"αβ","α"},'
+            'endswith{"αβ","β"},find{"a😀b","b"},find{"a","",stop=-9}}; '
+            'print{split{"  a   b  ",maxsplit=1},split{"a,,b",sep=","},'
+            'split{"a:b:c",sep=":",maxsplit=1}}',
+            "['b', 'a'] [2, 1] x😀α\n"
+            "[[1], 1, 2] [1, [2], 3] [1, 2, 3] none 9\n"
+            "α y 1 24 18446744073709551616\n"
+            "2 -4 2.67 -0.0 -2 -1 9.0 6 1\n"
+            "x x !cabc .α.\n"
+            "ος σ aς́ i̇ STRASSE 1 1 2 0\n"
+            "['a', 'b  '] ['a', '', 'b'] ['a', 'b:c']\n",
+        )
+
+    def test_scripting_data_round_trips_and_queue_order(self):
+        self.assert_output(
+            r'''
+            obj=parse_json{"{\"z\":9223372036854775808,\"b\":true,\"n\":null,\"a\":[0,0.0]}"}
+            assert{keys{obj}==["z","b","n","a"]}
+            assert{stringify_json{obj}=="{\"z\":9223372036854775808,\"b\":true,\"n\":null,\"a\":[0,0.0]}"}
+            assert{stringify_json{[1,2],indent=2}=="[\n  1,\n  2\n]"}
+            assert{parse_json{"\"\\ud83d\\ude00\""}=="😀"}
+            rows=[["α","a,b","a\"b","x\ny"],[""],[],[none,true,3]]
+            assert{parse_csv{stringify_csv{rows}}==[rows[0],[""],[],["","1","3"]]}
+            assert{parse_csv{stringify_csv{[["a§b","c"]],sep="§"},sep="§"}==[["a§b","c"]]}
+            h=heap{}
+            heap_push{h,"first",priority=2}
+            heap_push{h,"lowest",priority=1}
+            heap_push{h,"second",priority=2}
+            assert{len{h}==3 && heap_peek{h}=="lowest"}
+            assert{[heap_pop{h},heap_pop{h},heap_pop{h}]==["lowest","first","second"]}
+            assert{heap_pop{h,default=9}==9 && heap_pop{heap{[2,9,1],max=true}}==9}
+            heap_push{h,[5],priority=0}
+            assert{heap_pop{h}[0]==5}
+            q=deque{[1,2]}
+            deque_push{q,0,front=true}
+            assert{len{q}==3 && deque_peek{q,front=false}==2}
+            assert{[deque_pop{q},deque_pop{q,front=false},deque_pop{q}]==[0,2,1]}
+            assert{deque_peek{q}==none}
+            deque_push{q,[8]}
+            assert{deque_pop{q}[0]==8}
+            print{"data ready"}
+            ''',
+            "data ready\n",
+        )
+
+    def test_scripting_process_state_is_reproducible_and_explicit(self):
+        self.assert_output(
+            'a=random{seed=-1}; b=random{}; assert{a==random{seed=-1} && b==random{}}; '
+            'assert{0<=a && a<1 && args{}==[]}; '
+            'q=deque{[1]}; x=0; t=edit x; deque_pop{q}; end; '
+            'print{t.ok,deque_peek{q}}; t=edit x; exit{7}; end; print{t.ok}; '
+            'random{seed=-1}; draw=random; t=edit x; x=draw{}; end; assert{!t.ok && random{}==b}',
+            '0 1\n0\n',
+        )
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "process.bang"
+            source.write_text(
+                'assert{args{}==["two words","--flag"]}; '
+                'assert{env{"BANG_TEST_VALUE"}=="α"}; assert{clock{}>0}; exit{17}\n',
+                encoding="utf-8",
+            )
+            with patch.dict(os.environ, {"BANG_TEST_VALUE": "α"}):
+                status = run_file(
+                    str(source), program_args=("two words", "--flag"),
+                    allow_env=True, allow_clock=True, no_fs=True,
+                )
+            self.assertEqual(status, 17)
 
     def test_every_builtin_shadows_locally_without_replacing_the_default(self):
         for name in SPECS:

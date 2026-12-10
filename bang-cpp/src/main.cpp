@@ -133,6 +133,8 @@ int run_cli(const std::vector<std::string>& args) {
             else if (arg == "--editor-diagnostics") editor_diagnostics = true;
             else if (arg == "--edit-stats") profile_edits = true;
             else if (arg == "--no-fs") vm.allow_fs = false;
+            else if (arg == "--allow-env") vm.allow_env = true;
+            else if (arg == "--allow-clock") vm.allow_clock = true;
             else if (arg == "--trace") vm.trace_enabled = true;
             else if (arg == "--tokens") tokens = true;
             else if (arg == "--ast") ast = true;
@@ -151,10 +153,10 @@ int run_cli(const std::vector<std::string>& args) {
                 if (vm.max_depth < 1 || end != value.size())
                     throw std::runtime_error("--max-call-depth must be a positive integer");
             } else if (arg == "--version") {
-                std::cout << "Bang native bytecode VM 0.2.1 (C++23, bytecode ABI 1)\n";
+                std::cout << "Bang native bytecode VM 0.3.0 (C++23, bytecode ABI 1)\n";
                 return 0;
             } else if (arg == "--help" || arg == "-h") {
-                std::cout << "Usage: bang-vm program.bang [--no-fs] [--trace] [--max-call-depth N] [--no-regions] [--stats]\n"
+                std::cout << "Usage: bang-vm program.bang [--no-fs] [--allow-env] [--allow-clock] [--trace] [--max-call-depth N] [--no-regions] [--stats] [-- ARGS...]\n"
                              "       bang-vm program.bang --compile program.bbc\n"
                              "       bang-vm --bytecode program.bbc\n"
                              "       bang-vm --disassemble program.bbc\n"
@@ -164,9 +166,16 @@ int run_cli(const std::vector<std::string>& args) {
                              "       bang-vm program.bang --edit-stats\n"
                              "       bang-vm --check --import-root DIR program.bang\n";
                 return 0;
-            } else if (arg == "--") set_input(argument(i));
+            } else if (arg == "--") {
+                if (input.empty() && project_path.empty()) set_input(argument(i));
+                else {
+                    vm.program_args.insert(vm.program_args.end(), args.begin() + i + 1, args.end());
+                    break;
+                }
+            }
             else if (arg.starts_with('-')) throw std::runtime_error("unknown option: " + arg);
-            else set_input(arg);
+            else if (input.empty()) set_input(arg);
+            else vm.program_args.push_back(arg);
         }
         if ((stdin_source || diagnostics_json) && !check_only)
             throw std::runtime_error("--stdin and --diagnostics-json require --check");
@@ -204,6 +213,9 @@ int run_cli(const std::vector<std::string>& args) {
                     VM instance;
                     instance.interrupt_flag = vm.interrupt_flag;
                     instance.allow_fs = vm.allow_fs;
+                    instance.allow_env = vm.allow_env;
+                    instance.allow_clock = vm.allow_clock;
+                    instance.program_args = vm.program_args;
                     instance.trace_enabled = vm.trace_enabled;
                     instance.gc_stress = vm.gc_stress;
                     instance.specialize_regions = vm.specialize_regions;
@@ -211,6 +223,8 @@ int run_cli(const std::vector<std::string>& args) {
                     instance.load(module);
                     instance.run();
                     return 0;
+                } catch (const ProgramExit& stop) {
+                    return stop.code;
                 } catch (const LocatedSourceFailure& error) {
                     report_error(error.file, error, diagnostics_json, true);
                     return error.status;
@@ -288,7 +302,12 @@ int run_cli(const std::vector<std::string>& args) {
         }
         auto loaded = std::chrono::steady_clock::now();
         if (profile_edits) edit_profile = &profile;
-        vm.run();
+        int status = 0;
+        try {
+            vm.run();
+        } catch (const ProgramExit& stop) {
+            status = stop.code;
+        }
         edit_profile = nullptr;
         auto finished = std::chrono::steady_clock::now();
         if (!observation.empty()) vm.write_observation(std::filesystem::u8path(observation));
@@ -306,7 +325,7 @@ int run_cli(const std::vector<std::string>& args) {
                       << "}\n";
         }
         if (profile_edits) profile.report(std::cerr);
-        return 0;
+        return status;
     } catch (const Interrupted& error) {
         edit_profile = nullptr;
         if (!observation.empty() && !vm.frames.empty())

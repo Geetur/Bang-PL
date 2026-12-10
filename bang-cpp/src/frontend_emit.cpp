@@ -457,7 +457,7 @@ public:
             {"spans", std::move(spans)}, {"functions", std::move(functions)},
             {"calls", std::move(calls)}, {"schemas", std::move(schemas)},
             {"stages", std::move(stages)}, {"slices", std::move(slices)},
-            {"builtins", builtin_schema()}};
+            {"builtins", builtin_binding_schema()}};
     }
 };
 }

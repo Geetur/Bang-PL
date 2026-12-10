@@ -1,4 +1,4 @@
-# Bang 0.2.1 preview
+# Bang 0.3.0 preview
 
 The platform kit includes a native CLI, a VS Code extension with the same VM bundled in it, and a working grid project. The project uses separate modules, a dependency lock, and two executable tests.
 
@@ -37,6 +37,48 @@ Run the native VM on **main.bang**. It prints **42**. The same file runs from th
 Paths are relative to the file that contains the import. Use **import "../lib/utils.bang" as math** to choose the name **math**. Otherwise the file stem becomes the namespace. Namespaces are initialized once per run, with dependencies initialized before each importing file. Imports and exports are file-scope declarations. A cycle is reported at the import that closes it.
 
 By default the namespace exposes public file-scope functions, data types, and assigned names. A leading underscore keeps a name private. Add **export twice, settings** to choose the exposed names explicitly. Exported values are taken after initialization, and exported functions can close over private module state.
+
+## Process text and data
+
+Save this as **report.bang** to count normalized labels in the first column of a CSV file.
+
+```bang
+[path] = args{}
+rows = parse_csv{read{path}}
+rows = filter{rows, predicate=fn {row} return len{row} > 0}
+labels = map{rows, transform=fn {row} return lower{strip{row[0]}}}
+print{stringify_json{counts{labels}, indent=2}}
+```
+
+Run it with **bang-vm report.bang -- labels.csv**. The Python reference command is **bang report.bang -- labels.csv**.
+
+| Builtins | Behavior |
+| --- | --- |
+| `keys`, `values` | Return arrays in dictionary insertion order. |
+| `reverse`, `unique` | Reverse a string or an iterable, or keep the first occurrence of each equal item. |
+| `flatten` | Expand nested arrays by `depth=1` levels by default. A depth of zero copies the top-level array. Expanding a cycle raises a diagnostic. |
+| `first`, `last` | Return an endpoint in iteration order. Empty input returns `default=` or `none`. |
+| `prod` | Multiply numeric items with an optional `initial=` multiplier. The default multiplier is 1. |
+| `round`, `floor`, `ceil`, `sqrt`, `pi`, `gcd` | `round{x}` rounds to the nearest integer with ties to even. `round{x,digits=2}` sets decimal precision. `floor` and `ceil` return integers. `gcd{a,b}` takes two integers and returns a nonnegative integer. |
+| `strip`, `replace`, `lower`, `upper` | Trim Unicode whitespace or the character set supplied in `chars=`. Replace `old` with `new`, optionally limiting replacements with `count=`. Convert case using Unicode. |
+| `startswith`, `endswith`, `find`, `split` | Test a prefix or suffix, or return the first match's zero-based character index. `find` takes optional `start=` and exclusive `stop=` bounds and returns -1 for a miss. `split` defaults to whitespace and accepts `sep=` and `maxsplit=`. |
+| `parse_json`, `stringify_json` | Convert JSON text to and from numbers, booleans, `none`, strings, arrays, and dictionaries with string keys. Parsing requires unique object keys and finite numbers. Integer precision is preserved through 4,300 decimal digits. Serialization accepts `indent=0` through `indent=16`. |
+| `parse_csv`, `stringify_csv` | Read rows of string fields and write arrays of rows, with quoted fields, escaped quotes, and embedded line endings. Both accept a one-character `sep=`. The writer uses CRLF row endings and writes `none` as an empty field. |
+
+## Pass arguments and control process access
+
+- **`args{}`** returns a fresh array of argument strings. Place program arguments after **--** so flags such as **--dry-run** pass through verbatim. A normal VS Code Run supplies an empty array.
+- **`env{"NAME", default=none}`** reads an environment variable with **--allow-env**. **`clock{}`** returns Unix seconds with **--allow-clock**. Each capability is off by default. Put the enabling flags before **--**.
+- **`exit{code}`** stops the current program with an integer status from 0 through 255. **`exit{}`** uses status 0.
+- **`random{}`** advances a per-run deterministic sequence and returns a float in **[0, 1)**. Each run starts at seed 0. **`random{seed=42}`** resets the sequence and returns its first sample.
+
+`--no-fs` controls file reads and writes. Environment and clock access, explicit exit, and sampling run outside edit staging.
+
+## Use heaps and deques
+
+- **`heap{values}`** creates a min-heap. **`heap{max=true}`** creates an empty max-heap. Push with **`heap_push{queue, value, priority=2}`**. The priority defaults to the value, and priorities within a nonempty heap are all numeric or all strings. Equal priorities come out in insertion order.
+- **`deque{values}`** creates a double-ended queue. **`deque_push{queue, value}`** appends at the back, and **`front=true`** pushes at the front. Peek and pop use the front by default. Pass **`front=false`** for the back.
+- **`heap_peek`**, **`heap_pop`**, **`deque_peek`**, and **`deque_pop`** return **`default=`** or **`none`** when empty. **`len{queue}`** returns the size. Push returns the same queue. Queue operations that inspect or change contents run outside edit staging.
 
 ## Test and lock a project
 

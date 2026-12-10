@@ -21,6 +21,7 @@ REFERENCE_ROOT = NATIVE_ROOT.parent
 sys.path.insert(0, str(REFERENCE_ROOT))
 from compile import Compiler, frontend, LexerError, ParserError, SemanticError
 from bang.runtime.evaluator import Evaluator, EvaluatorError
+from bang.runtime.stdlib import ProgramExit
 from bang.runtime import evaluator_nodes as values
 from bang.diagnostics import type_name
 
@@ -190,6 +191,8 @@ class Differential:
             try:
                 with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
                     runner.eval_program()
+            except ProgramExit as stop:
+                status = stop.code
             except EvaluatorError as error:
                 status, diagnostic = 4, str(error)+'\n'
             except Exception as error:
@@ -214,6 +217,12 @@ class Differential:
             command.append('--trace')
         if runtime_options.get('max_call_depth') is not None:
             command += ['--max-call-depth', str(runtime_options['max_call_depth'])]
+        if runtime_options.get('allow_env'):
+            command.append('--allow-env')
+        if runtime_options.get('allow_clock'):
+            command.append('--allow-clock')
+        if runtime_options.get('program_args'):
+            command.extend(('--', *runtime_options['program_args']))
         observation.unlink(missing_ok=True)
         try:
             native = subprocess.run(command, capture_output=True, text=True, input=stdin,

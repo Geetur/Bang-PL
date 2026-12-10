@@ -17,6 +17,7 @@ from bang.lexing.lexer import Lexer, LexerError
 from bang.parsing.control_flow_parser import ControlFlowParser
 from bang.parsing.expression_parser import ExpressionParser, ParserError
 from bang.runtime.evaluator import Evaluator, EvaluatorError
+from bang.runtime.stdlib import ProgramExit
 from bang.semantic.semantic_analysis import SemanticAnalysis, SemanticError
 
 
@@ -78,6 +79,8 @@ def main():
             lexer = Lexer(path)
             roots = check(lexer)
             Evaluator(lexer.text, roots).eval_program()
+        except ProgramExit as stop:
+            return stop.code
         except (LexerError, ParserError, SemanticError, EvaluatorError) as error:
             failure = diagnostic(error)
             column = utf16_column(error.text, failure["line"], failure["start"])

@@ -611,11 +611,15 @@ class Checker {
             return name == "pop" || type == Type::Dynamic ? unknown : input;
         }
         const std::set<std::string_view> sequence_builtins{"enumerate", "any", "all", "array", "join", "counts",
-            "group_by", "sum", "set", "len", "map", "filter", "reduce"};
+            "group_by", "sum", "set", "len", "map", "filter", "reduce",
+            "reverse", "unique", "first", "last", "prod", "heap", "deque"};
         if (sequence_builtins.contains(name) && !bound.uncertain && type != Type::Dynamic && !iterable(type))
             fail(name + " expects an iterable input (got " + describe(type) + ")");
-        if ((name == "get" || name == "items") && type != Type::Dict && type != Type::Dynamic)
+        if ((name == "get" || name == "items" || name == "keys" || name == "values") &&
+            type != Type::Dict && type != Type::Dynamic)
             fail(name + " expects a dictionary input (got " + describe(type) + ")");
+        if (name == "flatten" && type != Type::Array && type != Type::Dynamic)
+            fail("flatten expects an array input (got " + std::string(describe(type)) + ")");
         if (name == "enumerate" && get("start") && !integer_option(get("start")))
             fail("enumerate start must be an integer");
         if (name == "zip") {
@@ -647,6 +651,15 @@ class Checker {
         if (name == "assert") check_string("message");
         if (name == "read" || name == "write") check_string("input");
         if (name == "write") check_string("path");
+        if (name == "strip" || name == "replace" || name == "lower" || name == "upper" ||
+            name == "startswith" || name == "endswith" || name == "find" || name == "split" ||
+            name == "parse_json" || name == "parse_csv" || name == "env") check_string("input");
+        if (name == "strip") check_string("chars");
+        if (name == "replace") { check_string("old"); check_string("new"); }
+        if (name == "startswith") check_string("prefix");
+        if (name == "endswith") check_string("suffix");
+        if (name == "find") check_string("needle");
+        if (name == "split" || name == "parse_csv" || name == "stringify_csv") check_string("sep");
         if (name == "print") for (auto key : {"sep", "end"}) {
             auto* fact = get(key);
             if (fact && fact->type != Type::String && fact->type != Type::Dynamic)
@@ -666,6 +679,12 @@ class Checker {
         }
         if (name == "map" || name == "filter" || name == "reduce" || callback) invalidate_call();
         if (name == "print" || name == "assert") return make(Type::None);
+        const auto& declared_result = spec.at("result").string();
+        if (declared_result == "array") return make(Type::Array);
+        if (declared_result == "string") return make(Type::String);
+        if (declared_result == "boolean") return make(Type::Boolean);
+        if (declared_result == "number") return make(Type::Number);
+        if (declared_result == "none") return make(Type::None);
         if (name == "len" || name == "int" || name == "float" || name == "any" || name == "all" || name == "write")
             return make(Type::Number);
         if (name == "input" && get("eof") && get("eof")->type != Type::String) return unknown;

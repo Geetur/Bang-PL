@@ -390,7 +390,18 @@ class Evaluator(EditOperations):
         T_ASTERISK_ASSIGN_ENUM_VAL: T_ASTERISK_ENUM_VAL,
     }
 
-    def __init__(self, file, roots, *, allow_fs=True, max_call_depth=None, trace=False):
+    def __init__(
+        self,
+        file,
+        roots,
+        *,
+        allow_fs=True,
+        max_call_depth=None,
+        trace=False,
+        program_args=(),
+        allow_env=False,
+        allow_clock=False,
+    ):
         self.file = file
         self.roots = roots
         self._edit_context = None
@@ -399,6 +410,11 @@ class Evaluator(EditOperations):
         self._edit_uid = 0
         self._edit_tracking = False
         self.allow_fs = bool(allow_fs)
+        self.program_args = tuple(program_args)
+        if any(type(arg) is not str for arg in self.program_args):
+            raise ValueError("program_args must contain strings")
+        self.allow_env = bool(allow_env)
+        self.allow_clock = bool(allow_clock)
         self.trace = bool(trace)
         self.max_call_depth = self.MAX_CALL_DEPTH if max_call_depth is None else max_call_depth
         if type(self.max_call_depth) is not int or self.max_call_depth < 1:

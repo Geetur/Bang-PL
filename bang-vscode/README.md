@@ -48,7 +48,7 @@ Put **bang-vscode/** beside **bang/** in the Bang repository. From the repositor
 python .\bang-vscode\tools\package.py
 ```
 
-It writes **bang-vscode/dist/bang-language-0.2.1.vsix**. The build copies the unchanged reference Python files into the package and generates the builtin catalogue and grammar from the checkout. After interpreter syntax or builtin changes, rebuild the package from that checkout.
+It writes **bang-vscode/dist/bang-language-0.3.0.vsix**. The build copies the reference Python files into the package and generates the builtin catalogue and grammar from the checkout. After interpreter syntax or builtin changes, rebuild the package from that checkout.
 
 To run the extension tests against a staged package, use Node.js 18 or newer.
 

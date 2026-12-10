@@ -1,6 +1,7 @@
 #include "edits.hpp"
 #include "numeric.hpp"
 #include "builtin_catalog.hpp"
+#include "stdlib.hpp"
 #include <cerrno>
 #include <cstdlib>
 #include <numeric>
@@ -145,16 +146,17 @@ namespace bang {
     }
     std::optional<Value> VM::start_builtin(const Builtin& builtin, Bound bound, Span span) {
         const auto& name = builtin.name;
+        const auto& spec = builtin.signature;
         if (context) {
-            if (name == "print" || name == "input" || name == "read" || name == "write" || name == "apply" || name == "undo")fail(name+" is not allowed while staging an edit", span);
+            if (spec.outside_edits)fail(name+" is not allowed while staging an edit", span);
             if (name == "conflicts" && !bound.has("other"))fail("current-state conflict queries must run outside edit staging", span);
         }
-        const auto& spec = builtin.signature;
         for (const auto& flag : spec.booleans)if (bound.has(flag)) {
             Value v = bound.get(flag);
             if (!v.integral() || !equal(v, Value::integer(0)) && !equal(v, Value::integer(1)))fail(name+" option '"+flag+"' must be true or false (1 or 0)", span);
         }
         for (const auto& flag : spec.callbacks)if (bound.has(flag) && !callable(bound.get(flag)))fail(name+" option '"+flag+"' must be callable", span);
+        if (spec.standard) return standard_builtin({*this, name, bound, span});
         Value input = bound.get("input");
         auto flag = [&](const std::string&n, bool d = false) {
             return bound.has(n)?plain_truth(bound.get(n)):d;
@@ -177,6 +179,11 @@ namespace bang {
             return Value();
         }
         if (name == "len" && !bound.has("where")) {
+            if (input.tag == Tag::Heap || input.tag == Tag::Deque) {
+                if (context)fail("len on a heap or deque is not allowed while staging an edit", span);
+                return Value::integer(int64_t(input.tag == Tag::Heap ? input.as<HeapObject>()->entries.size()
+                    : input.as<DequeObject>()->items.size()));
+            }
             if (input.tag == Tag::Edit)return Value::integer(int64_t(input.as<Plan>()->writes.size()));
             if (input.tag == Tag::Receipt)return Value::integer(int64_t(input.as<Receipt>()->plan->writes.size()));
             if (!is_iterable(input))fail("len expects an iterable input (got "+type_name(input)+")", span);

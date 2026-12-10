@@ -66,6 +66,8 @@ _TYPE_NAMES = {
     "RuntimeEditError": "error",
     "RuntimeEditReceipt": "edit receipt",
     "RuntimeEditResult": "edit result",
+    "Heap": "heap",
+    "Deque": "deque",
     "NumberType": "number",
     "BoolType": "boolean",
     "StringType": "string",

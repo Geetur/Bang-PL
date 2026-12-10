@@ -166,6 +166,9 @@ test("provides named options, signatures, user fields, and hover on incomplete c
         "print{preview{plan, be}}",
         'print{f"{{ok}} {plan.error.mes}"}',
     ].join("\n"));
+    const scripting = document('print{split{"a,b", se}}\nheap_push{queue, "item", pri}');
+    assert.ok(completions(scripting, 'split{"a,b", se').some(item => item.label === "sep"));
+    assert.ok(completions(scripting, 'heap_push{queue, "item", pri').some(item => item.label === "priority"));
     assert.ok(completions(doc, "pair.le").some(item => item.label === "left"));
     assert.ok(completions(doc, "plan.error.mes").some(item => item.label === "message"));
     const option = completions(doc, "preview{plan, be").find(item => item.label === "before");

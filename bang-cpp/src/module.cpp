@@ -105,12 +105,16 @@ namespace bang {
             for (size_t i = 1; i<4; ++i)if (parts[i]<0 || size_t(parts[i]) >= module.spans.size())throw std::runtime_error("invalid slice span");
             module.slices.push_back(parts);
         }
-        if (root.at("builtins") != builtin_schema())
-        throw std::runtime_error("module builtin signatures differ from this VM");
-        for (const auto&[name, spec]:builtin_signatures()) {
+        const auto& bindings = builtin_binding_schema().object();
+        for (const auto& [name, signature] : root.at("builtins").object()) {
+            auto supported = bindings.find(name);
+            if (supported == bindings.end() || signature != supported->second)
+                throw std::runtime_error("module builtin signatures differ from this VM");
+            auto symbol = module.name_ids.find(name);
+            if (symbol == module.name_ids.end()) continue;
+            const auto& spec = builtin_signatures().at(name);
             Value v = Value::object(make<Builtin>(spec, name));
             builtin_values.push_back(v);
-            if (auto symbol = module.name_ids.find(name); symbol != module.name_ids.end())
             builtin_by_name.emplace(symbol->second, v);
         }
         verify();

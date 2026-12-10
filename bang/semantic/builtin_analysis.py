@@ -113,11 +113,28 @@ def check_dict(checker, root, bound):
 
 def check_collection_helpers(checker, root, name, options):
     value = options.get("input")
-    if name in ("enumerate", "any", "all", "array", "join", "counts", "group_by"):
+    if name in (
+        "enumerate",
+        "any",
+        "all",
+        "array",
+        "join",
+        "counts",
+        "group_by",
+        "reverse",
+        "unique",
+        "first",
+        "last",
+        "prod",
+        "heap",
+        "deque",
+    ):
         if value is not None and type(value) not in ITERABLES + (DynamicType,):
             checker._error(f"{name} expects an iterable input (got {type_name(value)})", root)
-    if name in ("items", "get") and type(value) not in (DictType, DynamicType):
+    if name in ("items", "get", "keys", "values") and type(value) not in (DictType, DynamicType):
         checker._error(f"{name} expects a dictionary input (got {type_name(value)})", root)
+    if name == "flatten" and type(value) not in (ArrayType, DynamicType):
+        checker._error(f"flatten expects an array input (got {type_name(value)})", root)
     if name == "enumerate" and "start" in options:
         start = options["start"]
         if type(start) is not DynamicType and (
@@ -158,6 +175,18 @@ def check_text_helpers(checker, root, name, options):
         "assert": ("message",),
         "read": ("input",),
         "write": ("input", "path"),
+        "strip": ("input", "chars"),
+        "replace": ("input", "old", "new"),
+        "lower": ("input",),
+        "upper": ("input",),
+        "startswith": ("input", "prefix"),
+        "endswith": ("input", "suffix"),
+        "find": ("input", "needle"),
+        "split": ("input", "sep"),
+        "parse_json": ("input",),
+        "parse_csv": ("input", "sep"),
+        "stringify_csv": ("sep",),
+        "env": ("input",),
     }
     for field in text_fields.get(name, ()):
         if field in options and type(options[field]) not in (StringType, DynamicType):
@@ -249,6 +278,14 @@ def infer_builtin(checker, root, name, arguments):
         checker._invalidate_call_facts()
     if name in ("print", "assert"):
         return NoneType()
+    if spec.result:
+        return {
+            "number": lambda: NumberType(None),
+            "boolean": lambda: BoolType(None),
+            "string": lambda: StringType(None),
+            "array": lambda: ArrayType(None),
+            "none": NoneType,
+        }[spec.result]()
     if name in ("len", "int", "float", "any", "all", "write"):
         return NumberType(None)
     if name == "input" and "eof" in options and type(options["eof"]) is not StringType:

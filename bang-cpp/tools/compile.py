@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import argparse
-import dataclasses
 import hashlib
 import json
 import os
@@ -22,7 +21,7 @@ from bang.parsing import parser_nodes as n  # noqa: E402
 from bang.lexing import lexer_tokens as t  # noqa: E402
 from bang.semantic.semantic_analysis import SemanticAnalysis, SemanticError  # noqa: E402
 from bang.diagnostics import index_location, field_location  # noqa: E402
-from bang.builtin_specs import SPECS  # noqa: E402
+from bang.builtin_specs import builtin_binding_schema  # noqa: E402
 
 
 SYMBOLS = {value: symbol for symbol, value in t.SYMBOLS.items()}
@@ -35,7 +34,7 @@ class Compiler:
         self.module = {'format': 1, 'source': source.rstrip('\0'), 'names': [],
                        'constants': [], 'spans': [[1, 1, 2]], 'functions': [],
                        'calls': [], 'schemas': [], 'stages': [], 'slices': [],
-                       'builtins': {k: dataclasses.asdict(v) for k, v in SPECS.items()}}
+                       'builtins': builtin_binding_schema()}
         self.names = {}
         self.constants = {}
         self.spans = {(1, 1, 2): 0}

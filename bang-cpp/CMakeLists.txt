@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(BangVM VERSION 0.2.1 LANGUAGES CXX)
+project(BangVM VERSION 0.3.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED YES)
 set(CMAKE_CXX_EXTENSIONS NO)
@@ -11,7 +11,8 @@ if(BANG_PORTABLE AND MSVC)
 endif()
 find_package(Boost QUIET)
 add_executable(bang-vm src/main.cpp src/project.cpp src/value.cpp src/module.cpp src/vm.cpp src/builtins.cpp src/edits.cpp
-  src/integer_tier.cpp src/region_lower.cpp src/region_run.cpp src/frontend.cpp src/frontend_parser.cpp src/frontend_emit.cpp src/frontend_check.cpp)
+  src/integer_tier.cpp src/region_lower.cpp src/region_run.cpp src/frontend.cpp src/frontend_parser.cpp src/frontend_emit.cpp src/frontend_check.cpp
+  src/stdlib.cpp src/stdlib_text.cpp src/stdlib_data.cpp)
 target_include_directories(bang-vm PRIVATE src generated)
 target_compile_definitions(bang-vm PRIVATE "$<$<CONFIG:Debug>:BANG_VM_TEST_CONTROLS=1>")
 if(MINGW)

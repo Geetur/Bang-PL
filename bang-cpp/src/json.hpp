@@ -206,6 +206,10 @@ namespace bang {
                 break;
                 case '\t':out += "\\t";
                 break;
+                case '\b':out += "\\b";
+                break;
+                case '\f':out += "\\f";
+                break;
                 default:if (c<32) {
                     out += "\\u00";
                     out += hex[c>>4];

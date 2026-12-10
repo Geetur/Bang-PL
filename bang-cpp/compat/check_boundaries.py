@@ -71,7 +71,7 @@ def compare_compile(binary, directory, source, *, analyze):
     return None if expected == got and not actual.stdout else {'expected':expected,'actual':got,'stdout':actual.stdout}
 
 
-def run_cli(binary, directory, name, code, *, stdin=b'', args=(), setup=None):
+def run_cli(binary, directory, name, code, *, stdin=b'', args=(), setup=None, environment=None):
     observations = []
     for engine in ([sys.executable, '-B', '-m', 'bang'], [binary]):
         with tempfile.TemporaryDirectory(prefix='cli-',dir=directory) as td:
@@ -80,6 +80,7 @@ def run_cli(binary, directory, name, code, *, stdin=b'', args=(), setup=None):
                 setup(path)
             (path/'case.bang').write_bytes(code if isinstance(code, bytes) else code.encode('utf-8'))
             env = {**os.environ,'PYTHONPATH':str(REFERENCE_ROOT), 'PYTHONUTF8':'1'}
+            env.update(environment or {})
             run = subprocess.run([*engine, 'case.bang', *args], cwd=path, env=env, input=stdin,
                                  capture_output=True, timeout=20)
             files = {p.relative_to(path).as_posix():p.read_bytes().hex()
@@ -107,6 +108,14 @@ def stdin_and_files(binary, directory):
          {'stdin':'\xa0  hi \xa0\nα\r\nβ\n\n'.encode(), 'args':('--no-fs',)}),
         ('input CRLF', 'print{input{},input{eof="END"}}', {'stdin': b'first\r\nsecond\r\n'}),
         ('staging deny I/O', 'x=0; e=edit x; write{"oops","blocked.txt"}; end; print{e.ok,e.error.message}', {}),
+        ('script arguments, capabilities, and exit',
+         'print{args{},env{"BANG_TEST_VALUE"},env{"BANG_ABSENT_TEST_VALUE",default="missing"}}; '
+         'assert{clock{}>0}; exit{17}; print{"unreachable"}',
+         {'args':('--no-fs','--allow-env','--allow-clock','--','Ω data.txt','--dry-run'),
+          'environment':{'BANG_TEST_VALUE':'α'}}),
+        ('deny environment by default', 'env{"BANG_TEST_VALUE"}',
+         {'environment':{'BANG_TEST_VALUE':'α'}}),
+        ('deny clock by default', 'clock{}', {}),
         ('trace statements, calls and writes',
          'fn f {x}; a=[0]; a[0]=x; return a[0]; end; y=f{3}; print{y}',
          {'args':('--trace',)}),

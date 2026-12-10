@@ -1,6 +1,6 @@
 """Builtin interfaces shared by checking and execution. No values are evaluated here."""
 
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import Any
 
 MISSING = object()
@@ -15,6 +15,8 @@ class BuiltinSpec:
     callbacks: tuple[str, ...] = ()
     aliases: tuple[tuple[str, str], ...] = ()
     variadic: bool = False
+    result: str = ""
+    outside_edits: bool = False
 
 
 SPECS = {
@@ -23,11 +25,16 @@ SPECS = {
         options=("sep", "end", "flush", "spread"),
         booleans=("flush", "spread"),
         variadic=True,
+        outside_edits=True,
     ),
     "len": BuiltinSpec(options=("where",), callbacks=("where",)),
     "int": BuiltinSpec(options=("base",)),
     "input": BuiltinSpec(
-        required=(), options=("strip", "eof"), booleans=("strip",), aliases=(("prompt", "input"),)
+        required=(),
+        options=("strip", "eof"),
+        booleans=("strip",),
+        aliases=(("prompt", "input"),),
+        outside_edits=True,
     ),
     "sum": BuiltinSpec(options=("initial", "transform"), callbacks=("transform",)),
     "set": BuiltinSpec(
@@ -101,24 +108,111 @@ SPECS = {
         required=("input", "key"),
         callbacks=("key",),
     ),
-    "read": BuiltinSpec(required=(), options=("lines",), booleans=("lines",)),
+    "read": BuiltinSpec(required=(), options=("lines",), booleans=("lines",), outside_edits=True),
     "write": BuiltinSpec(
         parameters=("input", "path"),
         required=("input", "path"),
         options=("append",),
         booleans=("append",),
+        outside_edits=True,
     ),
-    "apply": BuiltinSpec(),
-    "undo": BuiltinSpec(),
+    "apply": BuiltinSpec(outside_edits=True),
+    "undo": BuiltinSpec(outside_edits=True),
     "preview": BuiltinSpec(options=("before",), booleans=("before",)),
     "changes": BuiltinSpec(),
     "inverse": BuiltinSpec(),
     "compose": BuiltinSpec(parameters=("input", "other"), required=("input", "other")),
     "conflicts": BuiltinSpec(
-        parameters=("input", "other"), required=("input",),
-        options=("sequential",), booleans=("sequential",),
+        parameters=("input", "other"),
+        required=("input",),
+        options=("sequential",),
+        booleans=("sequential",),
     ),
 }
+
+STANDARD_BUILTINS = {
+    "keys": BuiltinSpec(result="array"),
+    "values": BuiltinSpec(result="array"),
+    "reverse": BuiltinSpec(),
+    "unique": BuiltinSpec(result="array"),
+    "flatten": BuiltinSpec(options=("depth",), result="array"),
+    "first": BuiltinSpec(options=("default",)),
+    "last": BuiltinSpec(options=("default",)),
+    "prod": BuiltinSpec(options=("initial",), result="number"),
+    "round": BuiltinSpec(options=("digits",), result="number"),
+    "floor": BuiltinSpec(result="number"),
+    "ceil": BuiltinSpec(result="number"),
+    "sqrt": BuiltinSpec(result="number"),
+    "pi": BuiltinSpec(parameters=(), required=(), result="number"),
+    "gcd": BuiltinSpec(parameters=("input", "other"), required=("input", "other"), result="number"),
+    "strip": BuiltinSpec(options=("chars",), result="string"),
+    "replace": BuiltinSpec(
+        parameters=("input", "old", "new"),
+        required=("input", "old", "new"),
+        options=("count",),
+        result="string",
+    ),
+    "lower": BuiltinSpec(result="string"),
+    "upper": BuiltinSpec(result="string"),
+    "startswith": BuiltinSpec(
+        parameters=("input", "prefix"), required=("input", "prefix"), result="boolean"
+    ),
+    "endswith": BuiltinSpec(
+        parameters=("input", "suffix"), required=("input", "suffix"), result="boolean"
+    ),
+    "find": BuiltinSpec(
+        parameters=("input", "needle"),
+        required=("input", "needle"),
+        options=("start", "stop"),
+        result="number",
+    ),
+    "split": BuiltinSpec(options=("sep", "maxsplit"), result="array"),
+    "parse_json": BuiltinSpec(),
+    "stringify_json": BuiltinSpec(options=("indent",), result="string"),
+    "parse_csv": BuiltinSpec(options=("sep",), result="array"),
+    "stringify_csv": BuiltinSpec(options=("sep",), result="string"),
+    "args": BuiltinSpec(parameters=(), required=(), result="array"),
+    "env": BuiltinSpec(options=("default",), outside_edits=True),
+    "exit": BuiltinSpec(parameters=("code",), required=(), result="none", outside_edits=True),
+    "clock": BuiltinSpec(parameters=(), required=(), result="number", outside_edits=True),
+    "random": BuiltinSpec(
+        parameters=(), required=(), options=("seed",), result="number", outside_edits=True
+    ),
+    "heap": BuiltinSpec(required=(), options=("max",), booleans=("max",)),
+    "heap_push": BuiltinSpec(
+        parameters=("input", "value"),
+        required=("input", "value"),
+        options=("priority",),
+        outside_edits=True,
+    ),
+    "heap_peek": BuiltinSpec(options=("default",), outside_edits=True),
+    "heap_pop": BuiltinSpec(options=("default",), outside_edits=True),
+    "deque": BuiltinSpec(required=()),
+    "deque_push": BuiltinSpec(
+        parameters=("input", "value"),
+        required=("input", "value"),
+        options=("front",),
+        booleans=("front",),
+        outside_edits=True,
+    ),
+    "deque_peek": BuiltinSpec(
+        options=("front", "default"), booleans=("front",), outside_edits=True
+    ),
+    "deque_pop": BuiltinSpec(options=("front", "default"), booleans=("front",), outside_edits=True),
+}
+SPECS.update(STANDARD_BUILTINS)
+
+
+def builtin_binding_schema():
+    """Keep runtime policy and return type metadata out of the bytecode ABI."""
+    return {
+        name: {
+            key: value
+            for key, value in asdict(spec).items()
+            if key not in ("result", "outside_edits")
+        }
+        for name, spec in SPECS.items()
+    }
 
 
 @dataclass(slots=True)

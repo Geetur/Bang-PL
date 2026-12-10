@@ -24,7 +24,7 @@
 
 namespace bang {
     enum class Tag:uint8_t {
-        None, Unbound, Absent, Int, Bool, Float, String, BigInt, Array, Dict, Set, Frozen, Schema, Record, Function, Builtin, Environment, Slice, Error, Edit, Receipt, Result
+        None, Unbound, Absent, Int, Bool, Float, String, BigInt, Array, Dict, Set, Frozen, Schema, Record, Function, Builtin, Environment, Slice, Error, Edit, Receipt, Result, Heap, Deque
     };
     struct Obj;
     struct Env;
@@ -79,6 +79,9 @@ namespace bang {
     struct Interrupted:std::exception {
         const char* what()const noexcept override{return "execution interrupted"; }
     };
+    struct ProgramExit {
+        int code;
+    };
     struct Failure:std::exception {
         std::string message;
         Span span;
@@ -102,6 +105,29 @@ namespace bang {
     inline void edge(std::vector<Obj*>& out, Value v) {
         if (v.heap())out.push_back(v.obj);
     }
+    struct HeapEntry {
+        Value priority, value;
+        uint64_t order;
+    };
+    struct HeapObject : Obj {
+        std::vector<HeapEntry> entries;
+        uint64_t next_order = 0;
+        bool descending;
+        HeapObject(uint64_t id, bool max) : Obj(Tag::Heap, id), descending(max) {}
+        void trace(std::vector<Obj*>& out) const override {
+            for (const auto& entry : entries) {
+                edge(out, entry.priority);
+                edge(out, entry.value);
+            }
+        }
+    };
+    struct DequeObject : Obj {
+        std::deque<Value> items;
+        explicit DequeObject(uint64_t id) : Obj(Tag::Deque, id) {}
+        void trace(std::vector<Obj*>& out) const override {
+            for (auto item : items) edge(out, item);
+        }
+    };
     struct String:Obj {
         std::string text;
         mutable std::vector<size_t> offsets;
@@ -324,6 +350,9 @@ namespace bang {
         std::unordered_map<std::string, std::weak_ptr<const struct Revision>> revision_cache;
         size_t allocated_since_gc = 0, gc_threshold = 4096, collections = 0, peak_objects = 0;
         bool allow_fs = true, trace_enabled = false, gc_stress = false;
+        bool allow_env = false, allow_clock = false;
+        std::vector<std::string> program_args;
+        uint64_t random_state = 0;
         int max_depth = 1024, call_depth = 0;
         uint64_t instructions = 0;
         bool specialize_regions = true;
@@ -459,6 +488,7 @@ namespace bang {
     std::string py_quote(std::string_view);
     std::string strip_unicode(std::string_view, bool trailing_only = false);
     std::vector<size_t> utf8_offsets(std::string_view);
+    uint32_t decode_codepoint(std::string_view, size_t start, size_t end);
     void validate_utf8(std::string_view);
     std::array<int64_t, 3> slice_indices(const Slice*, size_t);
     Value value_key(VM&, std::string_view);

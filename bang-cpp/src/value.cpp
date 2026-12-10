@@ -61,6 +61,8 @@ namespace bang {
             case Tag::Edit:return "edit";
             case Tag::Receipt:return "edit receipt";
             case Tag::Result:return "edit result";
+            case Tag::Heap:return "heap";
+            case Tag::Deque:return "deque";
             default:return "value";
         }
     }
@@ -342,7 +344,7 @@ namespace bang {
         }
         throw std::invalid_argument("'"+std::string(op)+"' not supported between instances of '"+ python_type(a)+"' and '"+python_type(b)+"'");
     }
-    static uint32_t decode_codepoint(std::string_view text, size_t start, size_t end) {
+    uint32_t decode_codepoint(std::string_view text, size_t start, size_t end) {
         unsigned n = unsigned(end-start), first = uint8_t(text[start]);
         uint32_t result = n == 1?first:first&((1u<<(7-n))-1);
         for (size_t i = start+1; i<end; ++i)result = (result<<6)|(uint8_t(text[i])&63);
@@ -462,6 +464,10 @@ namespace bang {
                     break;
                 }
                 case Tag::Builtin:out += "<builtin "+v.as<Builtin>()->name+">";
+                break;
+                case Tag::Heap:out += "<Heap>";
+                break;
+                case Tag::Deque:out += "<Deque>";
                 break;
                 case Tag::Schema: {
                     auto*s = v.as<Schema>();
