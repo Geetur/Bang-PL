@@ -79,15 +79,40 @@ void emit(ProjectSource& source, size_t file, int row, std::string_view text) {
     source.lines.push_back({file, row});
 }
 
-int emit_file(ProjectSource& source, size_t file, std::string_view text) {
+int emit_file(ProjectSource& source, size_t file, std::string_view text,
+              const std::vector<Span>& implied_ends) {
     int row = 1;
+    auto ending = implied_ends.begin();
     while (!text.empty()) {
         const auto newline = text.find('\n');
-        emit(source, file, row++, text.substr(0, newline));
+        auto line = text.substr(0, newline);
+        if (ending == implied_ends.end() || ending->row != row) {
+            emit(source, file, row, line);
+        } else {
+            // A continued expression can end before a dedented statement on this same line.
+            // Pad each piece to keep its original character columns in the source map.
+            const auto offsets = utf8_offsets(line);
+            size_t start = 0;
+            auto piece = [&](size_t stop) {
+                auto part = line.substr(offsets[start], offsets[stop] - offsets[start]);
+                if (part.find_first_not_of(" \t") != part.npos)
+                    emit(source, file, row, std::string(start, ' ') + std::string(part));
+                start = stop;
+            };
+            while (ending != implied_ends.end() && ending->row == row) {
+                piece(size_t(ending->start - 1));
+                emit(source, file, row, "end");
+                ++ending;
+            }
+            piece(offsets.size() - 1);
+        }
+        ++row;
         if (newline == text.npos) break;
         text.remove_prefix(newline + 1);
     }
-    return std::max(1, row - 1);
+    const int last = std::max(1, row - 1);
+    for (; ending != implied_ends.end(); ++ending) emit(source, file, last, "end");
+    return last;
 }
 }
 
@@ -315,7 +340,7 @@ public:
                 arguments.push_back(values.at(use.path));
             }
             emit(program, i, 1, "fn " + init + " {" + join(parameters) + "}");
-            const int last = emit_file(program, i, file->syntax.body);
+            const int last = emit_file(program, i, file->syntax.body, file->syntax.implied_ends);
             if (!entry) {
                 const auto schema = prefix + "exports_" + suffix;
                 const auto fields = join(file->exports);

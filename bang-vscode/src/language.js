@@ -260,6 +260,17 @@ function makeFunction(name, items, index, text) {
 function indexDocument(text) {
     const scanned = scan(text);
     const statements = splitStatements(scanned.tokens, text.length);
+    const header = statements[0]?.items;
+    let prefixes;
+    if (header?.length === 2 && header[0].value === "use" &&
+        ["indent", "end"].includes(header[1].value) &&
+        statements[1]?.items[0].line !== header[0].line) {
+        statements.shift();
+        if (header[1].value === "indent")
+            prefixes = text.split(/\r\n?|\n/).map(line => line.match(/^[ \t]*/)[0]);
+    }
+    const indentMode = prefixes !== undefined;
+    let layoutValid = true;
     const root = scope(null, 0, text.length, "root");
     const blocks = [];
     const folds = [];
@@ -274,9 +285,19 @@ function indexDocument(text) {
     }
 
     function open(kind, statement, bodyScope, symbol) {
-        blocks.push({kind, parent: current, body: bodyScope,
-            start: statement.items[0].line, headerEnd: statement.items.at(-1).line, symbol});
+        const start = statement.items[0].line;
+        const headerEnd = statement.items.at(-1).line;
+        blocks.push({kind, parent: current, body: bodyScope, start, headerEnd, symbol,
+            prefix: prefixes?.[start], bodyPrefix: undefined, lastHeaderLine: headerEnd});
         current = bodyScope;
+    }
+
+    function close(endScope, line, symbolEnd = endScope) {
+        const block = blocks.pop();
+        block.body.end = Math.max(block.body.start, endScope);
+        if (block.symbol) block.symbol.end = symbolEnd;
+        if (block.headerEnd < line) folds.push([block.start, line - 1]);
+        current = block.parent;
     }
 
     for (const statement of statements) {
@@ -284,19 +305,39 @@ function indexDocument(text) {
         const first = items[0];
         const head = first.value;
         const top = direct(items, undefined);
+        const arm = head === "elif" || head === "else";
+        const prefix = prefixes?.[first.line];
+        const boundary = first.start - (prefix?.length ?? 0);
+        const aligns = block => arm && block?.kind === "if" &&
+            (!indentMode || block.prefix === prefix);
+
+        if (indentMode) {
+            const pending = blocks.at(-1);
+            if (pending && pending.bodyPrefix === undefined) {
+                if (first.line > pending.lastHeaderLine &&
+                    prefix.length > pending.prefix.length && prefix.startsWith(pending.prefix)) {
+                    pending.bodyPrefix = prefix;
+                } else layoutValid = false;
+            }
+            while (blocks.length) {
+                const outer = blocks.at(-1);
+                if (aligns(outer) ||
+                    (outer.bodyPrefix !== undefined && prefix.startsWith(outer.bodyPrefix))) break;
+                close(boundary - 1, first.line, boundary);
+            }
+            if (arm ? !aligns(blocks.at(-1)) : prefix !== (blocks.at(-1)?.bodyPrefix ?? ""))
+                layoutValid = false;
+            if (head === "end") layoutValid = false;
+        }
         const block = blocks.at(-1);
         let after = blocks.length;
         statement.indent = after;
 
-        if (head === "end" && top.length === 1 && block) {
-            blocks.pop();
-            block.body.end = first.start;
-            if (block.symbol) block.symbol.end = first.end;
-            if (block.headerEnd < first.line) folds.push([block.start, first.line - 1]);
-            current = block.parent;
+        if (!indentMode && head === "end" && top.length === 1 && block) {
+            close(first.start, first.line, first.end);
             statement.indent = --after;
-        } else if ((head === "elif" || head === "else") && block?.kind === "if") {
-            block.body.end = first.start;
+        } else if (aligns(block)) {
+            block.body.end = indentMode ? Math.max(block.body.start, boundary - 1) : first.start;
             current = block.parent;
             statement.indent--;
         }
@@ -399,17 +440,24 @@ function indexDocument(text) {
             }
             open(head, statement, body);
             after++;
-        } else if ((head === "elif" || head === "else") && block?.kind === "if") {
+        } else if (aligns(block)) {
             block.body = child(block.parent, end, text.length, "if");
             current = block.body;
+            block.bodyPrefix = undefined;
+            block.lastHeaderLine = items.at(-1).line;
         } else if (head === "edit" || (head === "return" && items[1]?.value === "edit")
-            || top.some((token, i) => token.value === "=" && top[i + 1]?.value === "edit")) {
+            || top.some((token, i) => assignments.has(token.value) && top[i + 1]?.value === "edit")) {
             if (head === "return" && current.callable) current.callable.returns = "Edit";
             const body = child(current, end, text.length, "edit");
             open("edit", statement, body);
             after++;
         }
         statement.after = after;
+    }
+
+    if (indentMode) {
+        if (blocks.at(-1)?.bodyPrefix === undefined && blocks.length) layoutValid = false;
+        while (blocks.length) close(text.length, prefixes.length);
     }
 
     for (const token of scanned.tokens) {
@@ -436,7 +484,7 @@ function indexDocument(text) {
         token.binding = parameter.binding;
         parameter.binding.references.push(token);
     }
-    return {...scanned, statements, root, folds, symbols, imports, text};
+    return {...scanned, statements, root, folds, symbols, imports, text, indentMode, layoutValid};
 }
 
 function bindParameters(body, fn) {
@@ -623,7 +671,8 @@ function indentation(model, lineCount) {
     }
     return nesting.map((extra, line) => {
         depth = starts.get(line) ?? depth;
-        const indents = depth + Math.max(0, extra - leadingClosers[line]);
+        const indents = model.indentMode && starts.has(line)
+            ? depth : depth + Math.max(0, extra - leadingClosers[line]);
         depth = ends.get(line) ?? depth;
         return indents;
     });

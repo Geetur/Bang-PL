@@ -44,6 +44,7 @@ const vscode = {
     Range, WorkspaceEdit: Edit,
     Diagnostic: class { constructor(range, message, severity) { Object.assign(this, {range, message, severity}); } },
     CompletionItem: class { constructor(label, kind) { Object.assign(this, {label, kind}); } },
+    SnippetString: class { constructor(value) { this.value = value; } },
     DocumentSymbol: class {
         constructor(name, detail, kind, range, selectionRange) {
             Object.assign(this, {name, detail, kind, range, selectionRange, children: []});
@@ -75,7 +76,7 @@ const vscode = {
     ProcessExecution: class { constructor(command, args, options) { Object.assign(this, {command, args, options}); } },
     TextEdit: {replace: (range, newText) => ({range, newText})},
     SymbolKind: {Function: 0, Struct: 1, Variable: 2},
-    CompletionItemKind: {Function: 0, Variable: 1, Field: 2, Property: 3, Constant: 4, Class: 5, Keyword: 6},
+    CompletionItemKind: {Function: 0, Variable: 1, Field: 2, Property: 3, Constant: 4, Class: 5, Keyword: 6, Snippet: 7},
     CodeActionKind: {QuickFix: "quickfix"},
     DiagnosticSeverity: {Error: 0},
     LanguageStatusSeverity: {Information: 0, Warning: 1},
@@ -169,6 +170,10 @@ test("provides named options, signatures, user fields, and hover on incomplete c
     const scripting = document('print{split{"a,b", se}}\nheap_push{queue, "item", pri}');
     assert.ok(completions(scripting, 'split{"a,b", se').some(item => item.label === "sep"));
     assert.ok(completions(scripting, 'heap_push{queue, "item", pri').some(item => item.label === "priority"));
+    const syntaxSnippet = (text, word) => completions(document(text), word).find(item =>
+        item.label === word && item.kind === vscode.CompletionItemKind.Snippet).insertText.value;
+    assert.match(syntaxSnippet("fn", "fn"), /\nend$/);
+    assert.doesNotMatch(syntaxSnippet("use indent\nfn", "fn"), /\nend$/);
     assert.ok(completions(doc, "pair.le").some(item => item.label === "left"));
     assert.ok(completions(doc, "plan.error.mes").some(item => item.label === "message"));
     const option = completions(doc, "preview{plan, be").find(item => item.label === "before");
@@ -209,7 +214,7 @@ test("navigates and renames documented scope bindings and their direct named cal
     assert.equal(outline[0].children[0].name, "next");
 });
 
-test("formats multiline expressions and single-end blocks without changing source tokens", () => {
+test("formats both block styles and multiline expressions without changing scope", () => {
     const lines = [
         "fn tweak {x} return x",
         "x = [",
@@ -239,6 +244,40 @@ test("formats multiline expressions and single-end blocks without changing sourc
         [0, 0, 4, 4, 0, 0, 4, 8, 4, 8, 4, 8, 4, 8, 4, 0]);
     assert.deepEqual(provider.provideDocumentFormattingEdits(document(lines.join("\n")), options), []);
     assert.ok(providers.get("FoldingRangeProvider").provideFoldingRanges(doc).some(range => range.start === 5));
+
+    const indented = [
+        "use indent",
+        "fn choose {x}",
+        "\tprivate_value = [",
+        "1,",
+        "2,",
+        "]",
+        "\tif x > 0",
+        "\t\treturn private_value[0]",
+        "\telse",
+        "\t\treturn private_value[1]",
+        "print{choose{1}}",
+        "print{private_value}",
+    ];
+    const layoutDoc = document(indented.join("\r\n"));
+    const defs = providers.get("DefinitionProvider");
+    assert.equal(defs.provideDefinition(layoutDoc, layoutDoc.after("return private_value")).range.start.line, 2);
+    assert.equal(defs.provideDefinition(layoutDoc, layoutDoc.after("print{private_value")), undefined);
+    const folds = providers.get("FoldingRangeProvider").provideFoldingRanges(layoutDoc);
+    assert.ok(folds.some(range => range.start === 1 && range.end === 9));
+    for (const edit of provider.provideDocumentFormattingEdits(layoutDoc, options)) {
+        assert.equal(edit.newText.trim(), indented[edit.range.start.line].trim());
+        indented[edit.range.start.line] = edit.newText;
+    }
+    assert.deepEqual(indented.map(line => line.match(/^ */)[0].length),
+        [0, 0, 4, 8, 8, 4, 4, 8, 4, 8, 0, 0]);
+    assert.deepEqual(provider.provideDocumentFormattingEdits(document(indented.join("\n")), options), []);
+    assert.deepEqual(provider.provideDocumentFormattingEdits(
+        document('use indent\nif true\nprint{"missing indentation"}'), options), []);
+    const inline = document('use indent\nif true\n  print{\n"λ"}; print{2}');
+    const inlineEdits = provider.provideDocumentFormattingEdits(inline, options);
+    assert.deepEqual(inlineEdits.map(edit => [edit.range.start.line, edit.newText]),
+        [[2, "    print{"]]);
 });
 
 test("reports reference diagnostics on an unsaved buffer with UTF-16 columns and quick fixes", async () => {
@@ -259,6 +298,12 @@ test("reports reference diagnostics on an unsaved buffer with UTF-16 columns and
     assert.equal(fixes[0].edit.edits[0].value, "before");
     events.get("close")(wrong);
     assert.equal(problems.has(wrong.uri.toString()), false);
+    const closing = document("use indent\nif true\n    print{1}\nend");
+    vscode.window.activeTextEditor = {document: closing};
+    await commands.get("bang.checkFile")();
+    const [explicitEnd] = problems.get(closing.uri.toString());
+    assert.equal(explicitEnd.range.start.line, 3);
+    assert.match(explicitEnd.message, /unexpected 'end'/);
 });
 
 test("checking is side-effect free and Run uses the configured interpreter or VM", async () => {
@@ -367,7 +412,7 @@ test("links and runs source imports in a folder without a manifest", {
     try {
         const entry = path.join(dir, "main.bang");
         const dependency = path.join(dir, "utils.bang");
-        const source = 'import "utils.bang" as math\nprint{math.twice{21}}\n';
+        const source = 'use indent\nimport "utils.bang" as math\nif true\n    print{math.twice{21}}\n';
         fs.writeFileSync(entry, source);
         fs.writeFileSync(dependency, "fn twice {x} return x * 2");
         const vm = process.env.BANG_TEST_VM;
@@ -385,11 +430,12 @@ test("links and runs source imports in a folder without a manifest", {
         assert.equal(result.status, 0, result.stderr);
         assert.equal(result.stdout.trim(), "42");
 
-        fs.writeFileSync(dependency, "fn twice {x}\n    return x +\nend");
+        fs.writeFileSync(dependency, "use indent\nfn twice {x}\n    return x * 2\nend");
         await commands.get("bang.checkFile")();
         const diagnostics = problems.get(doc.uri.toString());
         assert.equal(diagnostics[0].code, "ParserError");
-        assert.ok(diagnostics[0].message.includes("utils.bang:2"));
+        assert.ok(diagnostics[0].message.includes("utils.bang:4"));
+        assert.match(diagnostics[0].message, /unexpected 'end'/);
     } finally {
         vscode.workspace.config = {};
         fs.rmSync(dir, {recursive: true, force: true});

@@ -29,6 +29,7 @@ struct SourceImport {
 
 struct SourceInterface {
     std::string body;
+    std::vector<Span> implied_ends;
     std::vector<SourceImport> imports;
     std::vector<SourceName> exports;
     std::vector<SourceName> bindings;

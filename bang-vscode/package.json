@@ -2,7 +2,7 @@
   "name": "bang-language",
   "displayName": "Bang",
   "description": "Editor and runtime integration for the Bang programming language",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "publisher": "bang-lang",
   "license": "MIT",
   "engines": {
@@ -54,12 +54,6 @@
         "language": "bang",
         "scopeName": "source.bang",
         "path": "./syntaxes/bang.tmLanguage.json"
-      }
-    ],
-    "snippets": [
-      {
-        "language": "bang",
-        "path": "./snippets/bang.json"
       }
     ],
     "commands": [

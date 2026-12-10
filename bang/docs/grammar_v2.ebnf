@@ -88,6 +88,11 @@ Block          ::= { Separator | Statement Separators } ;
 
 # Outside balanced expression groups, newlines and semicolons separate statements.
 # Inside {}, [], and (), newlines continue expressions; semicolons are rejected.
+# The first code line may select a block style with "use indent" or "use end".
+# The default style is "use end". In "use indent", each multiline block or branch
+# requires a deeper indentation prefix. Dedent and EOF provide the KW_ENDs in the
+# grammar below. elif/else align with their if. A literal KW_END statement is
+# rejected in this mode. The directive applies only to the file that declares it.
 # The last statement may end at EOF.
 # Each if/for/while/fn/edit opens one block. elif/else switch branches within that if.
 # "return" is only valid inside a function; "break"/"continue" only inside loops.

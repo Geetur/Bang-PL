@@ -1,4 +1,4 @@
-# Bang 0.3.0 preview
+# Bang 0.3.1 preview
 
 The platform kit includes a native CLI, a VS Code extension with the same VM bundled in it, and a working grid project. The project uses separate modules, a dependency lock, and two executable tests.
 
@@ -18,6 +18,25 @@ Use the standalone VM from the same archive if you prefer a terminal.
     .\bin\bang-vm.exe --project .\grid-project --test
 
 On Linux and macOS use **./bin/bang-vm** and **./grid-project**.
+
+## Choose a block style
+
+Use **`use indent`** on the first code line to close blocks by indentation. Blank lines and comments may come before the directive.
+
+```bang
+use indent
+
+grid = [[0, 0]]
+proposal = edit grid
+    if grid[0, 1] == 0
+        grid[0, 1] = 7
+
+print{preview{proposal}}
+```
+
+The outer level starts at the left margin. Each multiline body starts on the next code line and extends its header's whitespace prefix. Statements in the same block share a prefix. A dedent returns to an enclosing prefix. **`elif`** and **`else`** align with their **`if`**. Use **`none`** for an intentionally empty body. Blank lines, comments, and continuation lines inside balanced delimiters do not close blocks.
+
+**`use end`** selects explicit block endings and is the default. An explicit **`end`** statement is an error in an indentation-style file. Strings and labels such as **`print{value, end=""}`** are valid in either style. Each imported file selects its own style.
 
 ## Import another Bang file
 

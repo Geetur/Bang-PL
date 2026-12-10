@@ -797,6 +797,87 @@ namespace bang::front {
                 if (line.size() % 2 != 0) fail("expected a name after ','", line.back());
             }
 
+            static std::string_view block_style(Tokens line) {
+                if (line.size() < 2 || line[0].type != Ident || line[0].text != "use") return {};
+                if (line[1].type == End) return "end";
+                if (line[1].type == Ident && line[1].text == "indent") return "indent";
+                return {};
+            }
+
+            static const char* block_name(Kind kind) {
+                switch (kind) {
+                    case Kind::If: return "if";
+                    case Kind::For: return "for";
+                    case Kind::While: return "while";
+                    case Kind::Function: return "fn";
+                    case Kind::Edit: return "edit";
+                    default: return nullptr;
+                }
+            }
+
+            std::string_view indentation_at(const Token& first) const {
+                auto newline = first.offset ? ast.source.rfind('\n', first.offset - 1) : ast.source.npos;
+                size_t start = newline == ast.source.npos ? 0 : newline + 1;
+                size_t end = ast.source.find_first_not_of(" \t", start);
+                return std::string_view(ast.source).substr(start, end - start);
+            }
+
+            std::vector<size_t> indentation_ends(const std::vector<Tokens>& lines,
+                                                 const std::vector<Node*>& nodes) {
+                struct Frame {
+                    Kind kind;
+                    std::string_view prefix;
+                    Tokens header;
+                    std::string_view body_prefix;
+                };
+                std::vector<Frame> blocks;
+                std::vector<size_t> ends(lines.size() + 1, 0);
+                auto missing_body = [&](const Frame& frame, const Token& location) {
+                    const auto& header = frame.header.front();
+                    std::string name = header.type == Elif || header.type == Else
+                        ? header.text : block_name(frame.kind);
+                    fail("expected an indented body after '" + name + "'", location);
+                };
+                for (size_t i = 0; i < lines.size(); ++i) {
+                    auto line = lines[i];
+                    const auto& first = line.front();
+                    auto prefix = indentation_at(first);
+                    auto* n = nodes[i];
+                    bool branch = n && (n->kind == Kind::Elif || n->kind == Kind::Else);
+                    if (!blocks.empty() && blocks.back().body_prefix.empty()) {
+                        auto& frame = blocks.back();
+                        if (first.span.row <= frame.header.back().span.row ||
+                            prefix.size() <= frame.prefix.size() || !prefix.starts_with(frame.prefix))
+                            missing_body(frame, first);
+                        frame.body_prefix = prefix;
+                    }
+                    while (!blocks.empty()) {
+                        auto& frame = blocks.back();
+                        if ((branch && frame.kind == Kind::If && prefix == frame.prefix) ||
+                            prefix.starts_with(frame.body_prefix)) break;
+                        blocks.pop_back();
+                        ++ends[i];
+                    }
+                    if (branch) {
+                        if (blocks.empty() || blocks.back().kind != Kind::If || prefix != blocks.back().prefix)
+                            fail("'" + first.text + "' must align with its 'if' in a 'use indent' file", first);
+                        blocks.back().header = line;
+                        blocks.back().body_prefix = {};
+                        continue;
+                    }
+                    auto expected = blocks.empty() ? std::string_view{} : blocks.back().body_prefix;
+                    if (prefix != expected)
+                        fail(ends[i] ? "dedent does not match an enclosing indentation level" :
+                            "unexpected indentation", first);
+                    if (n && block_name(n->kind) && !n->closed)
+                        blocks.push_back({n->kind, prefix, line, {}});
+                }
+                if (!blocks.empty() && blocks.back().body_prefix.empty())
+                    missing_body(blocks.back(), blocks.back().header.front());
+                ends.back() = blocks.size();
+                return ends;
+            }
+
             void parse(std::ostream* tokens, SourceInterface* unit = nullptr) {
                 std::vector<Tokens>lines;
                 std::vector<Token>opens;
@@ -830,6 +911,18 @@ namespace bang::front {
                     fail("unclosed delimiter "+py_quote(t.text)+"; expected "+py_quote(t.type == LP?")":t.type == LB?"]":"}"), t);
                 }
                 if (start<all.size())lines.emplace_back(all.data()+start, all.size()-start);
+                Tokens directive;
+                auto mode = lines.empty() ? std::string_view{} : block_style(lines.front());
+                if (!mode.empty()) {
+                    directive = lines.front();
+                    const auto& first = directive.front();
+                    if (directive.size() != 2 ||
+                        size_t(first.span.start - 1) != indentation_at(first).size() ||
+                        (lines.size() > 1 && lines[1].front().span.row == first.span.row))
+                        fail("block style directive must be alone on its line", first);
+                    lines.erase(lines.begin());
+                }
+                bool indent_mode = mode == "indent";
                 if (tokens) {
                     Json::Array statements;
                     for (auto line:lines) {
@@ -843,33 +936,54 @@ namespace bang::front {
                     *tokens<<Json(std::move(statements)).dump()<<'\n';
                 }
                 std::vector<Node*>nodes;
-                for (auto line : lines)
+                for (auto line : lines) {
+                    const auto& first = line.front();
+                    if (first.text == "use" && !block_style(line).empty())
+                        fail("block style directive must be on the first code line", first);
+                    if (indent_mode && first.type == End)
+                        fail("unexpected 'end' in a 'use indent' file", first);
                     nodes.push_back(unit && module_clause(line) ? nullptr : statement(line));
+                }
+                auto ends = indent_mode ? indentation_ends(lines, nodes) : std::vector<size_t>{};
                 struct Frame {
                     Node*owner;
                     std::vector<Node*>*body;
                 };
                 std::vector<Frame>stack;
-                auto blockname = [](Kind kind) {
-                    return kind == Kind::If?"if":kind == Kind::For?"for":kind == Kind::While?"while":kind == Kind::Function?"fn":"edit";
-                };
                 auto append = [&](Node*n) {
                     if (stack.empty())ast.roots.push_back(n);
                     else stack.back().body->push_back(n);
                 };
+                auto pop_block = [&] {
+                    auto* owner = stack.back().owner;
+                    stack.pop_back();
+                    return owner;
+                };
+                auto close_implied = [&](size_t count, Span at) {
+                    while (count) {
+                        append(pop_block());
+                        if (unit) unit->implied_ends.push_back(at);
+                        --count;
+                    }
+                };
                 size_t body_start = 0;
+                auto blank_source = [&](Tokens line) {
+                    size_t start_offset = line.front().offset, end_offset = line.back().end;
+                    unit->body.append(ast.source, body_start, start_offset - body_start);
+                    // Keep character columns stable when a Unicode path precedes a semicolon.
+                    for (size_t p = start_offset; p < end_offset; p = lexer.advance(p))
+                        unit->body += ' ';
+                    body_start = end_offset;
+                };
+                if (unit && !directive.empty()) blank_source(directive);
                 for (size_t i = 0; i < nodes.size(); ++i) {
+                    auto line = lines[i];
+                    if (indent_mode) close_implied(ends[i], line.front().span);
                     auto* n = nodes[i];
                     if (!n) {
-                        auto line = lines[i];
                         if (!stack.empty()) fail(line.front().text + " is only valid at file scope", line.front());
                         read_module_clause(line, *unit);
-                        size_t start_offset = line.front().offset, end_offset = line.back().end;
-                        unit->body.append(ast.source, body_start, start_offset - body_start);
-                        // Keep character columns stable when a Unicode path precedes a semicolon.
-                        for (size_t p = start_offset; p < end_offset; p = lexer.advance(p))
-                            unit->body += ' ';
-                        body_start = end_offset;
+                        blank_source(line);
                         continue;
                     }
                     Kind k = n->kind;
@@ -877,13 +991,13 @@ namespace bang::front {
                         std::string name = k == Kind::Else?"else":"elif";
                         if (stack.empty())fail("'"+name+"' has no matching open 'if'", n->span);
                         auto*owner = stack.back().owner;
-                        if (owner->kind != Kind::If)fail("'"+name+"' requires the current open block to be 'if'; close the '"+std::string(blockname(owner->kind))+"' block first", n->span);
+                        if (owner->kind != Kind::If)fail("'"+name+"' requires the current open block to be 'if'; close the '"+std::string(block_name(owner->kind))+"' block first", n->span);
                         if (!owner->elses.empty())fail("else must be the last branch and may appear only once", n->span);
                         (k == Kind::Elif?owner->elifs:owner->elses).push_back(n);
                         stack.back().body = &n->body;
                         continue;
                     }
-                    if (k == Kind::If || k == Kind::For || k == Kind::While || k == Kind::Function || k == Kind::Edit) {
+                    if (block_name(k)) {
                         if (k == Kind::Edit && n->return_edit && std::none_of(stack.begin(), stack.end(), [](auto&f) {
                             return f.owner->kind == Kind::Function;
                         }))fail("'return edit' is only valid inside a function", n->span);
@@ -895,8 +1009,7 @@ namespace bang::front {
                     }
                     if (k == Kind::End) {
                         if (stack.empty())fail("'end' has no matching open block", n->span);
-                        n = stack.back().owner;
-                        stack.pop_back();
+                        n = pop_block();
                     }
                     else if (k == Kind::Return) {
                         Node*nearest = nullptr;
@@ -908,7 +1021,9 @@ namespace bang::front {
                     }
                     append(n);
                 }
-                if (!stack.empty())fail("missing 'end' for '"+std::string(blockname(stack.back().owner->kind))+"' block opened here", stack.back().owner->span);
+                if (indent_mode && ends.back())
+                    close_implied(ends.back(), {lines.back().back().span.row + 1, 1, 2});
+                if (!stack.empty())fail("missing 'end' for '"+std::string(block_name(stack.back().owner->kind))+"' block opened here", stack.back().owner->span);
                 if (unit) unit->body.append(ast.source, body_start, ast.source.size() - body_start);
             }
         };

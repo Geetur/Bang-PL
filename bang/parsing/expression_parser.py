@@ -65,6 +65,7 @@ from bang.lexing.lexer_tokens import (
     T_WHILE_ENUM_VAL,
     TokenType,
 )
+from bang.parsing.block_layout import block_style_directive, indentation_prefix, lower_indentation
 from bang.parsing.parser_nodes import (
     ARRAY_LITERAL_NODE_CLASS,
     ASSIGNMENT_NODE_CLASS,
@@ -466,6 +467,7 @@ class ExpressionParser:
         self.post_SYA = []
         self.illegal_assignment = 0
         self.expression_depth = 0
+        self.indent_mode = False
 
     def split(self):
         """Split logical statements, continuing newlines inside balanced delimiters."""
@@ -522,6 +524,19 @@ class ExpressionParser:
             )
         if current:
             statements.append(current)
+        mode = block_style_directive(statements[0]) if statements else None
+        if mode:
+            header = statements[0]
+            first = header[0]
+            physical_line = self.file.split("\n", first.line)[first.line - 1]
+            if (
+                len(header) != 2
+                or first.column_start != len(indentation_prefix(physical_line)) + 1
+                or len(statements) > 1 and statements[1][0].line == first.line
+            ):
+                self._syntax_error("block style directive must be alone on its line", first)
+            statements = statements[1:]
+        self.indent_mode = mode == "indent"
         self.post_split = statements
         return self.post_split
 
@@ -530,6 +545,7 @@ class ExpressionParser:
     # constructs, it's easier to handle each singular construct different, and allow
     # them to interweave with eachother to create a legible Node
     def loading_into_algos(self):
+        starts = [] if self.indent_mode else None
         for line_idx, line in enumerate(self.post_split):
             self.illegal_assignment = 0
             if not line:
@@ -537,6 +553,12 @@ class ExpressionParser:
 
             first = line[0]
             first_type_id = first.type_enum_id
+            if first.value == "use" and block_style_directive(line):
+                self._syntax_error("block style directive must be on the first code line", first)
+            if starts is not None:
+                if first_type_id == self.T_END_ENUM_VAL:
+                    self._syntax_error("unexpected 'end' in a 'use indent' file", first)
+                starts.append(len(self.post_SYA))
 
             if first_type_id == T_EDIT_ENUM_VAL:
                 self.handle_edit(line)
@@ -620,6 +642,10 @@ class ExpressionParser:
             if expr is not None:
                 self.post_SYA.append(expr)
 
+        if starts is not None:
+            self.post_SYA = lower_indentation(
+                self.file, self.post_split, self.post_SYA, starts, self._syntax_error
+            )
         return self.post_SYA
 
     def handle_edit(self, line, *, left=None, op=None, return_result=False):

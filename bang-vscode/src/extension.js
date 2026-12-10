@@ -4,6 +4,7 @@ const path = require("node:path");
 const vscode = require("vscode");
 const language = require("./language");
 const runtime = require("./runtime");
+const snippets = Object.values(require("../snippets/bang.json"));
 
 const selector = {language: "bang"};
 const pythonTip = "Install the Bang VSIX for your platform or configure a Python 3.10+ fallback.";
@@ -43,6 +44,23 @@ function symbolAt(model, offset) {
     if (token?.kind === "word") return token;
     const previous = offset > 0 ? language.tokenAt(model, offset - 1) : undefined;
     return previous?.kind === "word" && previous.end === offset ? previous : undefined;
+}
+
+function snippetCompletions(document, position, indentMode) {
+    const prefix = document.lineAt(position.line).text.slice(0, position.character).trimStart();
+    if (!/^[a-z-]*$/.test(prefix)) return [];
+    const range = new vscode.Range(
+        position.line, position.character - prefix.length, position.line, position.character,
+    );
+    return snippets.filter(snippet => snippet.prefix.startsWith(prefix)).map(snippet => {
+        const item = new vscode.CompletionItem(snippet.prefix, vscode.CompletionItemKind.Snippet);
+        const lines = indentMode && snippet.body.at(-1) === "end"
+            ? snippet.body.slice(0, -1) : snippet.body;
+        item.insertText = new vscode.SnippetString(lines.join("\n"));
+        item.detail = snippet.description;
+        item.range = range;
+        return item;
+    });
 }
 
 function completionAt(document, position, model) {
@@ -110,14 +128,16 @@ function completionAt(document, position, model) {
             item.documentation = callableHint(fn);
             return item;
         });
-    const words = [...language.keywords].filter(name => !language.builtinSignatures.has(name))
+    const words = [...language.keywords].filter(name =>
+        !language.builtinSignatures.has(name) && (!model.indentMode || name !== "end"))
         .map(name => {
             const item = new vscode.CompletionItem(name, vscode.CompletionItemKind.Keyword);
             item.range = replace;
             item.sortText = "3" + name;
             return item;
         });
-    return [...options, ...bindings, ...builtins, ...words];
+    const templates = call || prefixToken?.parent ? [] : snippetCompletions(document, position, model.indentMode);
+    return [...options, ...bindings, ...builtins, ...words, ...templates];
 }
 
 function signatureAt(model, offset) {
@@ -141,6 +161,7 @@ function signatureAt(model, offset) {
 }
 
 function formatDocument(document, model, options) {
+    if (model.indentMode && (!model.layoutValid || model.groups.some(group => !group.close))) return [];
     const indents = language.indentation(model, document.lineCount);
     const unit = options.insertSpaces ? " ".repeat(options.tabSize) : "\t";
     const edits = [];

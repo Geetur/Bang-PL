@@ -19,7 +19,7 @@ from bang.builtin_specs import SPECS
 from bang.cli import run_file
 from bang.lexing.lexer import Lexer
 from bang.parsing.control_flow_parser import ControlFlowParser
-from bang.parsing.expression_parser import ExpressionParser
+from bang.parsing.expression_parser import ExpressionParser, ParserError
 from bang.runtime.evaluator import Evaluator, EvaluatorError
 from bang.semantic.semantic_analysis import SemanticAnalysis, SemanticError
 
@@ -878,6 +878,52 @@ class RegressionTests(unittest.TestCase):
                 self.assertIn(f"Line {row},", diagnostic.getvalue())
                 self.assertIn(message, diagnostic.getvalue())
                 self.assertNotIn("Traceback", diagnostic.getvalue())
+
+    def test_indent_mode_closes_nested_blocks_on_dedent_and_eof(self):
+        self.assert_output(
+            '# The header may follow comments and blank lines.\n\nuse indent # layout\n'
+            'fn double {x} return x * 2\n'
+            'fn update {cells}\n'
+            '    return edit cells\n'
+            '        for [index, delta] [[0, 1], [1, 3]]\n'
+            '            if index == 0\n'
+            '                cells[index] += double{delta}\n'
+            '            elif (\nindex == 1\n)\n'
+            '                cells[index] += [\n0,\ndelta,\n][1]\n'
+            '            else\n'
+            '                none\n'
+            'cells = [2, 5]\n'
+            'proposal = update{cells}\n'
+            'print{preview{proposal}, cells, "end", end="!"}\n'
+            'if true\n'
+            '\tprint{apply{proposal}.ok}; print{cells}',
+            "[4, 8] [2, 5] end!1\n[4, 8]\n",
+        )
+        self.assert_output('use indent\nif true\n    print{\n"λ"}; print{2}', "λ\n2\n")
+        self.assert_output("use end\nif true\nprint{42}\nend", "42\n")
+        self.assert_output("use=1; indent=2; if true; print{use+indent}; end", "3\n")
+
+    def test_indent_mode_reports_layout_errors_at_the_original_tokens(self):
+        for code, row, column, message in (
+            ("use indent\nif true\nprint{1}", 3, 1, "expected an indented body after 'if'"),
+            ("use indent\nwhile true", 2, 1, "expected an indented body after 'while'"),
+            ("use indent\nif true\n    print{1}\nend", 4, 1, "unexpected 'end'"),
+            ("use indent\n    print{1}", 2, 5, "unexpected indentation"),
+            (
+                "use indent\nif true\n    if true\n        none\n      print{1}",
+                5, 7, "dedent does not match an enclosing indentation level",
+            ),
+            ("use indent\nif true\n    none\n    else\n        none", 4, 5, "must align"),
+            ("use indent\nif true; print{1}", 2, 10, "expected an indented body"),
+            ("none\nuse indent", 2, 1, "must be on the first code line"),
+            ("use indent; print{1}", 1, 1, "must be alone on its line"),
+            ("if true\n    none", 1, 1, "missing 'end'"),
+        ):
+            with self.subTest(code=code), self.assertRaises(ParserError) as failure:
+                compile_program(code)
+            error = failure.exception
+            self.assertEqual((error.row, error.start), (row, column))
+            self.assertIn(message, error.msg)
 
     def test_and_short_circuits(self):
         self.assert_output("print{false && (1 / 0)}", "0\n")

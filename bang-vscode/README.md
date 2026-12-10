@@ -25,6 +25,8 @@ Set **Bang: Executable Path** to use a different VM. The universal edition also 
 
 The checker analyzes the active unsaved buffer. For project files it reads dependencies from disk. Run and Test save files and use the integrated terminal. Runtime errors appear as clickable Problems. Symbol navigation and rename use single-file scope analysis, including directly resolved calls.
 
+Use `use indent` on the first code line to close blocks by indentation. Formatting, block snippets, folding ranges, and symbol scopes follow the file's block style.
+
 Try named arguments and an edit plan.
 
 ```bang
@@ -48,7 +50,7 @@ Put **bang-vscode/** beside **bang/** in the Bang repository. From the repositor
 python .\bang-vscode\tools\package.py
 ```
 
-It writes **bang-vscode/dist/bang-language-0.3.0.vsix**. The build copies the reference Python files into the package and generates the builtin catalogue and grammar from the checkout. After interpreter syntax or builtin changes, rebuild the package from that checkout.
+It writes **bang-vscode/dist/bang-language-0.3.1.vsix**. The build copies the reference Python files into the package and generates the builtin catalogue and grammar from the checkout. After interpreter syntax or builtin changes, rebuild the package from that checkout.
 
 To run the extension tests against a staged package, use Node.js 18 or newer.
 

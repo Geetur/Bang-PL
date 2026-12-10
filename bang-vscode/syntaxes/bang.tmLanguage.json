@@ -9,6 +9,9 @@
       "include": "#comment"
     },
     {
+      "include": "#block-style"
+    },
+    {
       "include": "#module-declaration"
     },
     {
@@ -16,6 +19,13 @@
     }
   ],
   "repository": {
+    "block-style": {
+      "match": "^\\s*(use)[ \\t]+(indent|end)(?=[ \\t]*(?:;[ \\t]*)?(?:#|$))",
+      "captures": {
+        "1": {"name": "keyword.control.bang"},
+        "2": {"name": "constant.language.bang"}
+      }
+    },
     "expression": {
       "patterns": [
         {

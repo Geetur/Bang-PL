@@ -22,11 +22,11 @@ def check_imports(run, workspace: Path) -> None:
     math = helpers / "math.bang"
     math.write_text("fn twice {x} return x * 2\n_hidden = 8\n", encoding="utf-8")
     counter = source / "counter.bang"
-    counter.write_text(
-        'export next\nprint{"initialized"}\n_count = 40\npublic = 7\n'
-        "fn next {}\n    _count += 1\n    return _count\nend\n",
-        encoding="utf-8",
+    counter_text = (
+        'use indent\nexport next\nprint{"initialized"}\n_count = 40\npublic = 7\n'
+        "fn next {}\n    _count += 1\n    return _count\n"
     )
+    counter.write_text(counter_text, encoding="utf-8")
     entry = source / "main.bang"
     entry_text = (
         'import "helpers/math.bang"\n'
@@ -41,6 +41,18 @@ def check_imports(run, workspace: Path) -> None:
     compiled = workspace / "imports.bbc"
     assert run(entry, "--compile", compiled).stdout == ""
     assert run("--bytecode", compiled).stdout == expected
+    entry.write_text(
+        "use indent\n" + entry_text + 'if true\n    print{"dedented imports work"}\n',
+        encoding="utf-8",
+    )
+    assert run(entry).stdout == expected + "dedented imports work\n"
+    same_line = (
+        'use indent\nimport "helpers/math.bang"\nif true\n    print{\n'
+        '"λ"}; print{math.twice{21}}\n'
+    )
+    entry.write_text(same_line, encoding="utf-8")
+    assert run(entry).stdout == "λ\n42\n"
+    entry.write_text(entry_text, encoding="utf-8")
 
     check_args = ("--check", "--stdin", "--diagnostics-json")
     unsaved = source / "unsaved.bang"
@@ -51,6 +63,18 @@ def check_imports(run, workspace: Path) -> None:
     def diagnostic(text: str, status: int):
         [error] = json.loads(run(*check_args, entry, source=text, status=status).stdout)
         return error
+
+    bad_suffix = same_line.replace("math.twice{21}", "missing")
+    bad = diagnostic(bad_suffix, 3)
+    assert Path(bad["file"]) == entry
+    assert (bad["line"], bad["start"]) == (5, bad_suffix.splitlines()[4].index("missing") + 1)
+
+    counter.write_text(counter_text + "end\n", encoding="utf-8")
+    invalid_end = diagnostic(entry_text, 2)
+    assert Path(invalid_end["file"]) == counter
+    assert (invalid_end["line"], invalid_end["start"]) == (9, 1)
+    assert "unexpected 'end'" in invalid_end["message"]
+    counter.write_text(counter_text, encoding="utf-8")
 
     missing = diagnostic('import "missing.bang"\n', 1)
     assert (missing["kind"], missing["line"], missing["start"]) == ("ImportError", 1, 8)
