@@ -2,7 +2,7 @@
   "name": "bang-language",
   "displayName": "Bang",
   "description": "Editor and runtime integration for the Bang programming language",
-  "version": "0.3.2",
+  "version": "0.3.3",
   "publisher": "bang-lang",
   "license": "MIT",
   "engines": {

@@ -19,6 +19,7 @@ CONTENT_TYPES = {
     "js": "application/javascript",
     "py": "text/plain",
     "md": "text/markdown",
+    "png": "image/png",
     "vsixmanifest": "text/xml",
     "exe": "application/octet-stream",
 }
@@ -65,6 +66,8 @@ def manifest_xml(manifest, target=None):
         properties, "Property",
         {"Id": "Microsoft.VisualStudio.Code.Engine", "Value": manifest["engines"]["vscode"]},
     )
+    if icon := manifest.get("icon"):
+        ET.SubElement(metadata, "Icon").text = f"extension/{icon}"
     installation = ET.SubElement(package, "Installation")
     ET.SubElement(installation, "InstallationTarget", {"Id": "Microsoft.VisualStudio.Code"})
     ET.SubElement(package, "Dependencies")
@@ -77,6 +80,16 @@ def manifest_xml(manifest, target=None):
         ET.SubElement(
             assets, "Asset", {"Type": kind, "Path": f"extension/{path}", "Addressable": "true"}
         )
+    if icon:
+        ET.SubElement(
+            assets,
+            "Asset",
+            {
+                "Type": "Microsoft.VisualStudio.Services.Icons.Default",
+                "Path": f"extension/{icon}",
+                "Addressable": "true",
+            },
+        )
     return ET.tostring(package, encoding="utf-8", xml_declaration=True)
 
 
@@ -88,7 +101,7 @@ def content_types_xml(files):
     for extension in sorted(extensions):
         ET.SubElement(
             root, "Default",
-            {"Extension": extension, "ContentType": CONTENT_TYPES.get(extension, "text/plain")},
+            {"Extension": extension, "ContentType": CONTENT_TYPES.get(extension.lower(), "text/plain")},
         )
     for name in files:
         if "." not in Path(name).name:
@@ -172,8 +185,30 @@ def main():
                 source[path.relative_to(ROOT).as_posix()] = path.read_bytes()
     grammar = json.loads(source["syntaxes/bang.tmLanguage.json"])
 
+    icon = manifest.get("icon")
+    if icon:
+        icon_file = (ROOT / icon.replace("\\", "/")).resolve()
+        if not icon_file.is_relative_to(ROOT) or not icon_file.is_file():
+            parser.error(f"extension icon {icon!r} must be an existing file inside bang-vscode/")
+        icon_data = icon_file.read_bytes()
+        png_header = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR"
+        if (
+            icon_file.suffix.lower() != ".png"
+            or len(icon_data) < 24
+            or not icon_data.startswith(png_header)
+        ):
+            parser.error(f"extension icon {icon!r} must be a PNG file")
+        if min(struct.unpack_from(">II", icon_data, 16)) < 128:
+            parser.error(f"extension icon {icon!r} must be at least 128 × 128 pixels")
+        icon = icon_file.relative_to(ROOT).as_posix()
+        manifest["icon"] = icon
+        source["package.json"] = json_bytes(manifest)
+        source[icon] = icon_data
+
     files = {
-        name: data for name, data in source.items() if not name.startswith(("tools/", "test/"))
+        name: data
+        for name, data in source.items()
+        if name == icon or not name.startswith(("tools/", "test/"))
     }
     source[".gitignore"] = (ROOT / ".gitignore").read_bytes()
     files.update(generated_files(bang_root, grammar))
