@@ -55,7 +55,21 @@ Run the native VM on **main.bang**. It prints **42**. The same file runs from th
 
 Paths are relative to the file that contains the import. Use **import "../lib/utils.bang" as math** to choose the name **math**. Otherwise the file stem becomes the namespace. Namespaces are initialized once per run, with dependencies initialized before each importing file. Imports and exports are file-scope declarations. A cycle is reported at the import that closes it.
 
-By default the namespace exposes public file-scope functions, data types, and assigned names. A leading underscore keeps a name private. Add **export twice, settings** to choose the exposed names explicitly. Exported values are taken after initialization, and exported functions can close over private module state.
+By default the namespace exposes public file-scope functions, data types, and assigned names. A leading underscore keeps a name private. Add **export twice, settings** to choose the exposed names explicitly. Exported values are taken after initialization, and exported functions can close over private module state. Accessing a name outside the namespace's exports reports the module's source path and its available exports.
+
+## Native CLI exit codes
+
+| Code | Meaning |
+| --- | --- |
+| `0` | The command completed successfully. |
+| `1` | The standalone input file could not be opened, a lexer error occurred, or at least one file failed in a completed `--test` run. |
+| `2` | A parse error, invalid command-line option, bytecode error, or project setup error such as a stale dependency lock. |
+| `3` | A semantic or import error, including a missing or unreadable imported file, duplicate alias, or import cycle. |
+| `4` | A runtime error, including access to an unexported module member. |
+| `70` | The VM ran out of memory. |
+| `130` | Execution was interrupted. |
+
+An error in an imported file's source keeps its usual stage code. For example, a parse error in the imported file returns `2` and points to that file. A missing import returns `3` and points to the import declaration. A script can also choose its own status from `0` through `255` with `exit{code}`.
 
 ## Process text and data
 

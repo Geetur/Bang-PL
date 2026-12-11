@@ -167,6 +167,16 @@ std::string read_source(const fs::path& path) {
     return {std::istreambuf_iterator<char>(input), {}};
 }
 
+Json ProjectSource::compile(bool check, std::ostream* tokens, std::ostream* ast) const {
+    auto module = compile_source(text, check, tokens, ast);
+    // Schema names are used for display. Bytecode binds them with separate name operands.
+    for (auto& schema : module.at("schemas").array()) {
+        const auto label = namespace_labels.find(schema[0].string());
+        if (label != namespace_labels.end()) schema[0] = label->second;
+    }
+    return module;
+}
+
 std::pair<const SourceFile&, Span> ProjectSource::locate(Span span) const {
     if (span.row > 0 && size_t(span.row) <= lines.size()) {
         const auto line = lines[size_t(span.row) - 1];
@@ -199,9 +209,8 @@ bool inside(const fs::path& root, const fs::path& path) {
     return !relative.empty() && relative != "." && *relative.begin() != "..";
 }
 
-[[noreturn]] void module_failure(const SourceFile& file, Span span, std::string message,
-                                 int status = 3) {
-    throw LocatedSourceFailure(file, SourceFailure("ImportError", std::move(message), span, status));
+[[noreturn]] void module_failure(const SourceFile& file, Span span, std::string message) {
+    throw LocatedSourceFailure(file, SourceFailure("ImportError", std::move(message), span, 3));
 }
 
 class SourceGraph {
@@ -222,7 +231,7 @@ class SourceGraph {
         std::error_code error;
         auto target = fs::weakly_canonical(file.path.parent_path() / relative, error);
         if (error || !fs::is_regular_file(target, error))
-            module_failure(file, import.path_span, "cannot import " + py_quote(import.path), 1);
+            module_failure(file, import.path_span, "cannot import " + py_quote(import.path));
         if (target.extension() != ".bang" || !inside(root, target))
             module_failure(file, import.path_span, "import must resolve to a .bang file inside the source root");
         return target;
@@ -305,7 +314,7 @@ public:
             try { target = &get(edge.path); }
             catch (const LocatedSourceFailure&) { throw; }
             catch (const std::runtime_error& error) {
-                module_failure(file->source, edge.span, error.what(), 1);
+                module_failure(file->source, edge.span, error.what());
             }
             if (target->visit == LinkedFile::Visit::Active)
                 module_failure(file->source, edge.span, "import cycle through " + path_utf8(edge.path));
@@ -327,6 +336,7 @@ public:
                 std::ranges::any_of(file->uses, [&](const auto& use) { return use.alias.starts_with(prefix); });
         })) prefix += '_';
 
+        const auto display_root = root.empty() ? order.back()->source.path.parent_path() : root;
         std::map<fs::path, std::string> values;
         for (const auto* file : order) {
             const auto i = program.files.size();
@@ -343,6 +353,10 @@ public:
             const int last = emit_file(program, i, file->syntax.body, file->syntax.implied_ends);
             if (!entry) {
                 const auto schema = prefix + "exports_" + suffix;
+                const auto& path = file->source.path;
+                const auto relative = path.lexically_relative(display_root);
+                program.namespace_labels.emplace(schema,
+                    "module " + py_quote(path_utf8(relative.empty() ? path : relative)));
                 const auto fields = join(file->exports);
                 emit(program, i, last, "data " + schema + " [" + fields + "]");
                 emit(program, i, last, "return " + schema + "{" + fields + "}");

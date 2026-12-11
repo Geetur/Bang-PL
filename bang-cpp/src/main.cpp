@@ -205,7 +205,7 @@ int run_cli(const std::vector<std::string>& args) {
                 ProjectSource program;
                 try {
                     program = project.link(target, buffer ? &*buffer : nullptr);
-                    auto module = compile_source(program.text);
+                    auto module = program.compile();
                     if (check_only) {
                         if (diagnostics_json) std::cout << "[]\n";
                         return 0;
@@ -284,8 +284,10 @@ int run_cli(const std::vector<std::string>& args) {
             const auto boundary = import_root.empty() ? std::filesystem::path{}
                 : std::filesystem::weakly_canonical(std::filesystem::absolute(std::filesystem::u8path(import_root)));
             linked_source = link_imports(path, source, boundary);
-            auto module = compile_source(linked_source ? linked_source->text : source, check,
-                tokens ? &std::cout : nullptr, ast ? &std::cout : nullptr);
+            auto* token_output = tokens ? &std::cout : nullptr;
+            auto* ast_output = ast ? &std::cout : nullptr;
+            auto module = linked_source ? linked_source->compile(check, token_output, ast_output)
+                : compile_source(source, check, token_output, ast_output);
             if (check_only) {
                 if (diagnostics_json) std::cout << "[]\n";
                 return 0;

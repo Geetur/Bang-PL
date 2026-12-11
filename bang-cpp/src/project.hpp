@@ -29,7 +29,9 @@ struct ProjectSource {
     std::string text;
     std::vector<SourceFile> files;
     std::vector<Line> lines;
+    std::map<std::string, std::string> namespace_labels;
 
+    Json compile(bool check = true, std::ostream* tokens = nullptr, std::ostream* ast = nullptr) const;
     std::pair<const SourceFile&, Span> locate(Span span) const;
 };
 

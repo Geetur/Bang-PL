@@ -76,8 +76,10 @@ def check_imports(run, workspace: Path) -> None:
     assert "unexpected 'end'" in invalid_end["message"]
     counter.write_text(counter_text, encoding="utf-8")
 
-    missing = diagnostic('import "missing.bang"\n', 1)
+    missing = diagnostic('import "missing.bang"\n', 3)
     assert (missing["kind"], missing["line"], missing["start"]) == ("ImportError", 1, 8)
+    assert missing["message"] == "cannot import 'missing.bang'"
+    assert "[FileError]" in run(source / "missing.bang", status=1).stderr
     assert "relative .bang path" in diagnostic('import "script.py"\n', 3)["message"]
     duplicate = diagnostic(
         'import "helpers/math.bang"\nimport "counter.bang" as math\n', 3
@@ -108,9 +110,15 @@ def check_imports(run, workspace: Path) -> None:
 
     private = source / "private.bang"
     private.write_text(entry_text + "print{math._hidden}\n", encoding="utf-8")
-    assert "_hidden" in run(private, status=4).stderr
+    message = "module 'helpers/math.bang' has no field '_hidden'; available fields: twice"
+    failure = run(private, status=4).stderr
+    assert message in failure and "__bang_project_" not in failure
+    run(private, "--compile", compiled)
+    assert message in run("--bytecode", compiled, status=4).stderr
     private.write_text(entry_text + "print{first.public}\n", encoding="utf-8")
-    assert "public" in run(private, status=4).stderr
+    assert "module 'counter.bang' has no field 'public'; available fields: next" in run(
+        private, status=4
+    ).stderr
 
     math.write_text("fn twice {x}\n    return x +\nend\n", encoding="utf-8")
     broken = diagnostic(entry_text, 2)
@@ -207,17 +215,32 @@ def check(vm: Path, workspace: Path) -> None:
 
     legacy = workspace / "legacy manifest"
     legacy.mkdir()
-    (legacy / "math.bang").write_text("fn double {x} return x * 2\n", encoding="utf-8")
-    (legacy / "main.bang").write_text("print{math.double{21}}\n", encoding="utf-8")
-    (legacy / "bang.json").write_text(json.dumps({
+    legacy_module = legacy / "math.bang"
+    legacy_entry = legacy / "main.bang"
+    legacy_manifest = legacy / "bang.json"
+    legacy_module.write_text("fn double {x} return x * 2\n", encoding="utf-8")
+    legacy_entry.write_text("print{math.double{21}}\n", encoding="utf-8")
+    legacy_config = {
         "version": 1,
         "entry": "main.bang",
         "modules": {"math": {"file": "math.bang", "exports": ["double"]}},
         "uses": ["math"],
         "dependencies": ["math"],
-    }), encoding="utf-8")
+    }
+    legacy_manifest.write_text(json.dumps(legacy_config), encoding="utf-8")
     run("--project", legacy, "--lock")
     assert run("--project", legacy).stdout == "42\n"
+    legacy_entry.write_text("print{math._hidden}\n", encoding="utf-8")
+    assert "module 'math.bang' has no field '_hidden'" in run("--project", legacy, status=4).stderr
+
+    del legacy_config["dependencies"]
+    legacy_manifest.write_text(json.dumps(legacy_config), encoding="utf-8")
+    legacy_module.unlink()
+    [missing_module] = json.loads(
+        run("--project", legacy, "--check", "--diagnostics-json", status=3).stdout
+    )
+    assert missing_module["kind"] == "ImportError" and Path(missing_module["file"]) == legacy_entry
+    assert "cannot read" in missing_module["message"] and "math.bang" in missing_module["message"]
 
     check_imports(run, workspace)
 
