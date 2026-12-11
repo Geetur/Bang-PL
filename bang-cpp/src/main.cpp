@@ -153,7 +153,7 @@ int run_cli(const std::vector<std::string>& args) {
                 if (vm.max_depth < 1 || end != value.size())
                     throw std::runtime_error("--max-call-depth must be a positive integer");
             } else if (arg == "--version") {
-                std::cout << "Bang native bytecode VM 0.3.1 (C++23, bytecode ABI 1)\n";
+                std::cout << "Bang native bytecode VM 0.3.2 (C++23, bytecode ABI 1)\n";
                 return 0;
             } else if (arg == "--help" || arg == "-h") {
                 std::cout << "Usage: bang-vm program.bang [--no-fs] [--allow-env] [--allow-clock] [--trace] [--max-call-depth N] [--no-regions] [--stats] [-- ARGS...]\n"
